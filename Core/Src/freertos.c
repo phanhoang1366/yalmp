@@ -25,7 +25,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "adc.h"
 #include "usart.h"
+#include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -45,7 +48,9 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
-
+ADXL345_Data_t acc;
+static uint32_t rainAdc;
+static DHT22_Data_t dht22;
 /* USER CODE END Variables */
 /* Definitions for statusTask */
 osThreadId_t statusTaskHandle;
@@ -90,7 +95,8 @@ const osMutexAttr_t sensorMutex_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-
+static HAL_StatusTypeDef ReadRainAdc(uint32_t *value);
+static void LogEnvironment(HAL_StatusTypeDef rainStatus, HAL_StatusTypeDef dhtStatus);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -217,10 +223,32 @@ void StartDefaultTask(void *argument)
 void StartTask02(void *argument)
 {
   /* USER CODE BEGIN StartTask02 */
-  /* Infinite loop */
-  for(;;)
+  char buf[96];
+  HAL_StatusTypeDef status;
+
+  while ((status = ADXL345_Init()) != HAL_OK)
   {
-    osDelay(1);
+    snprintf(buf, sizeof(buf), "[AXI] init failed (status %d)\r\n",
+             (int)status);
+    HAL_UART_Transmit(&huart1, (uint8_t *)buf, strlen(buf), 100);
+    osDelay(2000);
+  }
+  osDelay(20);  // Allow the first sample after enabling measurement.
+
+  for (;;)
+  {
+    status = ADXL345_ReadXYZ(&acc);
+    if (status == HAL_OK)
+    {
+      snprintf(buf, sizeof(buf), "[AXI] X: %ld Y: %ld Z: %ld mg\r\n",
+               (long)(acc.x * 1000.0f), (long)(acc.y * 1000.0f), (long)(acc.z * 1000.0f));
+    }
+    else
+    {
+      snprintf(buf, sizeof(buf), "[AXI] read failed (status %d)\r\n", (int)status);
+    }
+    HAL_UART_Transmit(&huart1, (uint8_t *)buf, strlen(buf), 100);
+    osDelay(2000);
   }
   /* USER CODE END StartTask02 */
 }
@@ -235,10 +263,26 @@ void StartTask02(void *argument)
 void StartTask03(void *argument)
 {
   /* USER CODE BEGIN StartTask03 */
-  /* Infinite loop */
-  for(;;)
+  const uint32_t rainPeriod = pdMS_TO_TICKS(100);
+  const uint32_t dhtPeriod = pdMS_TO_TICKS(5000);
+  uint32_t rainTick = osKernelGetTickCount();
+  uint32_t lastDhtTick = rainTick;
+
+  for (;;)
   {
-    osDelay(1);
+    HAL_StatusTypeDef rainStatus = ReadRainAdc(&rainAdc);
+
+    uint32_t now = osKernelGetTickCount();
+    if ((now - lastDhtTick) >= dhtPeriod)
+    {
+      lastDhtTick = now;
+      HAL_StatusTypeDef dhtStatus = DHT22_Read(&dht22);
+      LogEnvironment(rainStatus, dhtStatus);
+    }
+
+    rainTick += rainPeriod;
+    if (osDelayUntil(rainTick) != osOK)
+      rainTick = osKernelGetTickCount();
   }
   /* USER CODE END StartTask03 */
 }
@@ -272,7 +316,7 @@ void StartTask05(void *argument)
 {
   /* USER CODE BEGIN StartTask05 */
     static const char message[] =
-        "[SYS] FreeRTOS is alive!\r\n";
+        ".\r\n";
 
     for (;;)
     {
@@ -290,6 +334,44 @@ void StartTask05(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+static HAL_StatusTypeDef ReadRainAdc(uint32_t *value)
+{
+  HAL_StatusTypeDef status = HAL_ADC_Start(&hadc1);
+  if (status != HAL_OK)
+    return status;
+
+  status = HAL_ADC_PollForConversion(&hadc1, 5);
+  if (status == HAL_OK)
+    *value = HAL_ADC_GetValue(&hadc1);
+
+  HAL_StatusTypeDef stopStatus = HAL_ADC_Stop(&hadc1);
+  return status == HAL_OK ? stopStatus : status;
+}
+
+static void LogEnvironment(HAL_StatusTypeDef rainStatus, HAL_StatusTypeDef dhtStatus)
+{
+  char buf[96];
+  if (rainStatus == HAL_OK)
+    snprintf(buf, sizeof(buf), "[ENV] Rain ADC %lu", (unsigned long)rainAdc);
+  else
+    snprintf(buf, sizeof(buf), "[ENV] Rain ADC failed (HAL %d)", (int)rainStatus);
+
+  size_t used = strlen(buf);
+  if (dhtStatus == HAL_OK)
+  {
+    float tempTenths = dht22.temperature * 10.0f;
+    long temperature = (long)((tempTenths < 0.0f ? -tempTenths : tempTenths) + 0.5f);
+    unsigned long humidity = (unsigned long)(dht22.humidity * 10.0f + 0.5f);
+    snprintf(&buf[used], sizeof(buf) - used, " | %s%ld.%ld C, %lu.%lu %%RH\r\n",
+             tempTenths < 0.0f ? "-" : "", temperature / 10, temperature % 10,
+             humidity / 10, humidity % 10);
+  }
+  else
+  {
+    snprintf(&buf[used], sizeof(buf) - used, " | DHT22 failed (HAL %d)\r\n", (int)dhtStatus);
+  }
+  HAL_UART_Transmit(&huart1, (const uint8_t *)buf, strlen(buf), 100);
+}
 
 /* USER CODE END Application */
 

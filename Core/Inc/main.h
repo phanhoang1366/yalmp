@@ -36,7 +36,17 @@ extern "C" {
 
 /* Exported types ------------------------------------------------------------*/
 /* USER CODE BEGIN ET */
+typedef struct {
+    float x;
+    float y;
+    float z;
+} ADXL345_Data_t;
 
+typedef struct {
+  float temperature;
+  float humidity;
+  uint8_t valid;
+} DHT22_Data_t;
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/
@@ -53,16 +63,18 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
-
+HAL_StatusTypeDef ADXL345_Init(void);
+HAL_StatusTypeDef ADXL345_ReadXYZ(ADXL345_Data_t *data);
+HAL_StatusTypeDef DHT22_Read(DHT22_Data_t *data);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
 #define STATUS_LED_Pin GPIO_PIN_13
 #define STATUS_LED_GPIO_Port GPIOC
+#define Raindrops_Pin GPIO_PIN_0
+#define Raindrops_GPIO_Port GPIOA
 #define DHT22_Pin GPIO_PIN_12
 #define DHT22_GPIO_Port GPIOB
-#define ADXL345_CS_Pin GPIO_PIN_13
-#define ADXL345_CS_GPIO_Port GPIOB
 #define VIBRATION_INT_Pin GPIO_PIN_14
 #define VIBRATION_INT_GPIO_Port GPIOB
 #define VIBRATION_INT_EXTI_IRQn EXTI15_10_IRQn

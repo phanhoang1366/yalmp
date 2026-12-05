@@ -21,14 +21,16 @@
 #include "cmsis_os.h"
 #include "adc.h"
 #include "dma.h"
-#include "spi.h"
+#include "i2c.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -38,7 +40,14 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define ADXL345_ADDR       (0x53U << 1)
+#define ADXL345_DEVID      0x00
+#define ADXL345_BW_RATE    0x2C
+#define ADXL345_POWER_CTL  0x2D
+#define ADXL345_DATA_FORMAT 0x31
+#define ADXL345_DATAX0     0x32
+#define ADXL345_EXPECTED_ID 0xE5U
+#define ADXL345_MEASURE     0x08U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -61,6 +70,190 @@ void MX_FREERTOS_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static HAL_StatusTypeDef DHT22_WaitForLevel(GPIO_PinState level)
+{
+    /* TIM5 runs at 1 MHz in this project. Unsigned subtraction handles wrap. */
+    uint32_t start = __HAL_TIM_GET_COUNTER(&htim5);
+    while (HAL_GPIO_ReadPin(DHT22_GPIO_Port, DHT22_Pin) != level)
+    {
+        if ((__HAL_TIM_GET_COUNTER(&htim5) - start) >= 120U)
+            return HAL_TIMEOUT;
+    }
+    return HAL_OK;
+}
+
+static HAL_StatusTypeDef DHT22_ReadFrame(uint8_t frame[5])
+{
+    /* The sensor acknowledges with a low pulse followed by a high pulse. */
+    if (DHT22_WaitForLevel(GPIO_PIN_RESET) != HAL_OK ||
+        DHT22_WaitForLevel(GPIO_PIN_SET) != HAL_OK ||
+        DHT22_WaitForLevel(GPIO_PIN_RESET) != HAL_OK)
+        return HAL_TIMEOUT;
+
+    for (size_t bit = 0; bit < 40U; ++bit)
+    {
+        if (DHT22_WaitForLevel(GPIO_PIN_SET) != HAL_OK)
+            return HAL_TIMEOUT;
+
+        uint32_t high_start = __HAL_TIM_GET_COUNTER(&htim5);
+        if (DHT22_WaitForLevel(GPIO_PIN_RESET) != HAL_OK)
+            return HAL_TIMEOUT;
+
+        /* The high pulse is about 26 us for a zero or 70 us for a one. */
+        uint32_t high_us = __HAL_TIM_GET_COUNTER(&htim5) - high_start;
+        frame[bit / 8U] = (uint8_t)((frame[bit / 8U] << 1) | (high_us >= 50U));
+    }
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef DHT22_Read(DHT22_Data_t *data)
+{
+    data->valid = 0;
+    uint8_t frame[5] = {0};
+
+    /* PB12 is open drain. Writing high releases the pulled-up bus. */
+    HAL_GPIO_WritePin(DHT22_GPIO_Port, DHT22_Pin, GPIO_PIN_RESET);
+    if (osDelay(2) != osOK)
+    {
+        HAL_GPIO_WritePin(DHT22_GPIO_Port, DHT22_Pin, GPIO_PIN_SET);
+        return HAL_ERROR;
+    }
+
+    /* Keep other tasks from interrupting pulse capture while leaving IRQs enabled. */
+    int32_t lock = osKernelLock();
+    HAL_GPIO_WritePin(DHT22_GPIO_Port, DHT22_Pin, GPIO_PIN_SET);
+    if (lock < 0)
+        return HAL_ERROR;
+
+    HAL_StatusTypeDef status = DHT22_ReadFrame(frame);
+    if (lock == 0)
+        osKernelUnlock();
+
+    if (status != HAL_OK)
+        return status;
+
+    if ((uint8_t)(frame[0] + frame[1] + frame[2] + frame[3]) != frame[4])
+        return HAL_ERROR;
+
+    uint16_t humidity = (uint16_t)((frame[0] << 8) | frame[1]);
+    int16_t temperature = (int16_t)(((frame[2] & 0x7FU) << 8) | frame[3]);
+    if ((frame[2] & 0x80U) != 0U)
+        temperature = -temperature;
+
+    data->humidity = humidity / 10.0f;
+    data->temperature = temperature / 10.0f;
+    data->valid = 1;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef ADXL345_WriteReg(
+    uint8_t reg, uint8_t value)
+{
+    return HAL_I2C_Mem_Write(
+        &hi2c1, ADXL345_ADDR,
+        reg, I2C_MEMADD_SIZE_8BIT,
+        &value, 1, 10
+    );
+}
+
+HAL_StatusTypeDef ADXL345_ReadRegs(
+    uint8_t reg, uint8_t *data, uint16_t len)
+{
+    return HAL_I2C_Mem_Read(
+        &hi2c1, ADXL345_ADDR,
+        reg, I2C_MEMADD_SIZE_8BIT,
+        data, len, 10
+    );
+}
+
+static HAL_StatusTypeDef ADXL345_LogTransferFailure(
+    const char *step, uint8_t reg, HAL_StatusTypeDef status)
+{
+    uint32_t error = status == HAL_BUSY ? HAL_I2C_ERROR_NONE : HAL_I2C_GetError(&hi2c1);
+    char message[112];
+    snprintf(message, sizeof(message),
+             "[AXI] %s failed (reg 0x%02X, addr 0x%02X, HAL %d, I2C error 0x%02lX%s)\r\n",
+             step, (unsigned int)reg, (unsigned int)(ADXL345_ADDR >> 1), (int)status,
+             (unsigned long)error, (error & HAL_I2C_ERROR_AF) ? ", NACK" : "");
+    HAL_UART_Transmit(&huart1, (const uint8_t *)message, strlen(message), 100);
+    return status;
+}
+
+static HAL_StatusTypeDef ADXL345_LogMismatch(
+    const char *reg_name, uint8_t expected, uint8_t actual)
+{
+    char message[80];
+    snprintf(message, sizeof(message), "[AXI] %s mismatch (expected 0x%02X, got 0x%02X)\r\n",
+             reg_name, (unsigned int)expected, (unsigned int)actual);
+    HAL_UART_Transmit(&huart1, (const uint8_t *)message, strlen(message), 100);
+    return HAL_ERROR;
+}
+
+HAL_StatusTypeDef ADXL345_Init(void)
+{
+    static const struct {
+        uint8_t reg;
+        uint8_t value;
+        const char *step;
+    } settings[] = {
+        {ADXL345_POWER_CTL, 0x00, "enter standby"},
+        {ADXL345_DATA_FORMAT, 0x08, "set full resolution (+/-2 g)"},
+        {ADXL345_BW_RATE, 0x0A, "set output rate (100 Hz)"},
+        {ADXL345_POWER_CTL, ADXL345_MEASURE, "enable measurement"},
+    };
+
+    uint8_t id;
+    HAL_StatusTypeDef status = ADXL345_ReadRegs(ADXL345_DEVID, &id, 1);
+    if (status != HAL_OK)
+        return ADXL345_LogTransferFailure("read DEVID", ADXL345_DEVID, status);
+
+    if (id != ADXL345_EXPECTED_ID)
+        return ADXL345_LogMismatch("DEVID", ADXL345_EXPECTED_ID, id);
+
+    for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); ++i)
+    {
+        status = ADXL345_WriteReg(settings[i].reg, settings[i].value);
+        if (status != HAL_OK)
+            return ADXL345_LogTransferFailure(settings[i].step, settings[i].reg, status);
+    }
+
+    uint8_t power_ctl;
+    status = ADXL345_ReadRegs(ADXL345_POWER_CTL, &power_ctl, 1);
+    if (status != HAL_OK)
+        return ADXL345_LogTransferFailure("read back POWER_CTL", ADXL345_POWER_CTL, status);
+
+    if (power_ctl != ADXL345_MEASURE)
+        return ADXL345_LogMismatch("POWER_CTL", ADXL345_MEASURE, power_ctl);
+
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef ADXL345_ReadXYZ(
+    ADXL345_Data_t *data)
+{
+    uint8_t buf[6];
+
+    HAL_StatusTypeDef status =
+        ADXL345_ReadRegs(ADXL345_DATAX0, buf, 6);
+
+    if (status != HAL_OK)
+        return status;
+
+    int16_t x = (int16_t)(
+        ((uint16_t)buf[1] << 8) | buf[0]);
+
+    int16_t y = (int16_t)(
+        ((uint16_t)buf[3] << 8) | buf[2]);
+
+    int16_t z = (int16_t)(
+        ((uint16_t)buf[5] << 8) | buf[4]);
+
+    data->x = x * 0.0039f;
+    data->y = y * 0.0039f;
+    data->z = z * 0.0039f;
+
+    return HAL_OK;
+}
 
 /* USER CODE END 0 */
 
@@ -94,12 +287,12 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  MX_SPI1_Init();
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
   MX_ADC1_Init();
   MX_TIM5_Init();
   MX_USART6_UART_Init();
+  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
   HAL_TIM_Base_Start(&htim5);
   /* USER CODE END 2 */
