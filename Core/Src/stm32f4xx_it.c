@@ -22,6 +22,7 @@
 #include "stm32f4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "cmsis_os2.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,7 +32,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define MOTION_DATA_READY (1U << 0)
+#define MOTION_ACTIVITY   (1U << 1)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -65,7 +67,7 @@ extern UART_HandleTypeDef huart6;
 extern TIM_HandleTypeDef htim11;
 
 /* USER CODE BEGIN EV */
-
+extern osThreadId_t motionTaskHandle;
 /* USER CODE END EV */
 
 /******************************************************************************/
@@ -230,7 +232,7 @@ void EXTI15_10_IRQHandler(void)
   /* USER CODE BEGIN EXTI15_10_IRQn 0 */
 
   /* USER CODE END EXTI15_10_IRQn 0 */
-  HAL_GPIO_EXTI_IRQHandler(VIBRATION_INT_Pin);
+  HAL_GPIO_EXTI_IRQHandler(ADXL345_INT1_Pin);
   /* USER CODE BEGIN EXTI15_10_IRQn 1 */
 
   /* USER CODE END EXTI15_10_IRQn 1 */
@@ -293,5 +295,18 @@ void USART6_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
-
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+    if (GPIO_Pin == GPIO_PIN_14)
+    {
+        if (motionTaskHandle != NULL)
+        {
+            osThreadFlagsSet(
+                motionTaskHandle,
+                MOTION_DATA_READY
+            );
+        }
+    }
+    // Will handle MOTION_ACTIVITY on pin 15 later
+}
 /* USER CODE END 1 */

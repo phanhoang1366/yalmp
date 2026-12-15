@@ -47,6 +47,7 @@ typedef struct {
   float humidity;
   uint8_t valid;
 } DHT22_Data_t;
+
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/
@@ -64,8 +65,10 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
 HAL_StatusTypeDef ADXL345_Init(void);
+HAL_StatusTypeDef ADXL345_EnableDataReady(void);
 HAL_StatusTypeDef ADXL345_ReadXYZ(ADXL345_Data_t *data);
 HAL_StatusTypeDef DHT22_Read(DHT22_Data_t *data);
+HAL_StatusTypeDef I2C1_RecoverPeripheral(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
@@ -75,11 +78,14 @@ HAL_StatusTypeDef DHT22_Read(DHT22_Data_t *data);
 #define Raindrops_GPIO_Port GPIOA
 #define DHT22_Pin GPIO_PIN_12
 #define DHT22_GPIO_Port GPIOB
-#define VIBRATION_INT_Pin GPIO_PIN_14
-#define VIBRATION_INT_GPIO_Port GPIOB
-#define VIBRATION_INT_EXTI_IRQn EXTI15_10_IRQn
+#define ADXL345_INT1_Pin GPIO_PIN_14
+#define ADXL345_INT1_GPIO_Port GPIOB
+#define ADXL345_INT1_EXTI_IRQn EXTI15_10_IRQn
 
 /* USER CODE BEGIN Private defines */
+#define I2C1_SCL_Pin GPIO_PIN_6
+#define I2C1_SDA_Pin GPIO_PIN_7
+#define I2C1_Bus_GPIO_Port GPIOB
 
 /* USER CODE END Private defines */
 

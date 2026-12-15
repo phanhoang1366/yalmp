@@ -70,11 +70,11 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(DHT22_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : VIBRATION_INT_Pin */
-  GPIO_InitStruct.Pin = VIBRATION_INT_Pin;
+  /*Configure GPIO pin : ADXL345_INT1_Pin */
+  GPIO_InitStruct.Pin = ADXL345_INT1_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(VIBRATION_INT_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_Init(ADXL345_INT1_GPIO_Port, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
   HAL_NVIC_SetPriority(EXTI15_10_IRQn, 6, 0);

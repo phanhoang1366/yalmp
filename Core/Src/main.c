@@ -48,6 +48,14 @@
 #define ADXL345_DATAX0     0x32
 #define ADXL345_EXPECTED_ID 0xE5U
 #define ADXL345_MEASURE     0x08U
+
+#define ADXL345_INT_ENABLE  0x2E
+#define ADXL345_INT_MAP     0x2F
+#define ADXL345_INT_SOURCE  0x30
+
+#define ADXL345_INT_DATA_READY (1U << 7)
+#define ADXL345_INT_ACTIVITY   (1U << 4)
+#define ADXL345_INT_WATERMARK  (1U << 1)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -197,6 +205,7 @@ HAL_StatusTypeDef ADXL345_Init(void)
         const char *step;
     } settings[] = {
         {ADXL345_POWER_CTL, 0x00, "enter standby"},
+        {ADXL345_INT_ENABLE, 0x00, "disable interrupts during setup"},
         {ADXL345_DATA_FORMAT, 0x08, "set full resolution (+/-2 g)"},
         {ADXL345_BW_RATE, 0x0A, "set output rate (100 Hz)"},
         {ADXL345_POWER_CTL, ADXL345_MEASURE, "enable measurement"},
@@ -228,6 +237,15 @@ HAL_StatusTypeDef ADXL345_Init(void)
     return HAL_OK;
 }
 
+HAL_StatusTypeDef ADXL345_EnableDataReady(void)
+{
+    HAL_StatusTypeDef status = ADXL345_WriteReg(ADXL345_INT_MAP, 0x00);
+    if (status != HAL_OK)
+        return ADXL345_LogTransferFailure("map DATA_READY to INT1", ADXL345_INT_MAP, status);
+
+    return ADXL345_WriteReg(ADXL345_INT_ENABLE, ADXL345_INT_DATA_READY);
+}
+
 HAL_StatusTypeDef ADXL345_ReadXYZ(
     ADXL345_Data_t *data)
 {
@@ -255,6 +273,85 @@ HAL_StatusTypeDef ADXL345_ReadXYZ(
     return HAL_OK;
 }
 
+static void I2C1_BusClearDelay(void)
+{
+    uint32_t start = __HAL_TIM_GET_COUNTER(&htim5);
+    while ((__HAL_TIM_GET_COUNTER(&htim5) - start) < 5U)
+    {
+    }
+}
+
+static HAL_StatusTypeDef I2C1_ReleaseClock(void)
+{
+    HAL_GPIO_WritePin(I2C1_Bus_GPIO_Port, I2C1_SCL_Pin, GPIO_PIN_SET);
+    uint32_t start = __HAL_TIM_GET_COUNTER(&htim5);
+    while (HAL_GPIO_ReadPin(I2C1_Bus_GPIO_Port, I2C1_SCL_Pin) == GPIO_PIN_RESET)
+    {
+        if ((__HAL_TIM_GET_COUNTER(&htim5) - start) >= 1000U)
+            return HAL_TIMEOUT;
+    }
+    I2C1_BusClearDelay();
+    return HAL_OK;
+}
+
+static HAL_StatusTypeDef I2C1_ClearBus(void)
+{
+    if (I2C1_ReleaseClock() != HAL_OK)
+        return HAL_TIMEOUT;
+
+    if (HAL_GPIO_ReadPin(I2C1_Bus_GPIO_Port, I2C1_SDA_Pin) == GPIO_PIN_SET)
+        return HAL_OK;
+
+    for (unsigned int pulse = 0; pulse < 9U; ++pulse)
+    {
+        HAL_GPIO_WritePin(I2C1_Bus_GPIO_Port, I2C1_SCL_Pin, GPIO_PIN_RESET);
+        I2C1_BusClearDelay();
+        if (I2C1_ReleaseClock() != HAL_OK)
+            return HAL_TIMEOUT;
+
+        if (HAL_GPIO_ReadPin(I2C1_Bus_GPIO_Port, I2C1_SDA_Pin) == GPIO_PIN_SET)
+        {
+            /* Generate STOP by releasing SDA while SCL is high. */
+            HAL_GPIO_WritePin(I2C1_Bus_GPIO_Port, I2C1_SCL_Pin, GPIO_PIN_RESET);
+            HAL_GPIO_WritePin(I2C1_Bus_GPIO_Port, I2C1_SDA_Pin, GPIO_PIN_RESET);
+            I2C1_BusClearDelay();
+            if (I2C1_ReleaseClock() != HAL_OK)
+                return HAL_TIMEOUT;
+
+            HAL_GPIO_WritePin(I2C1_Bus_GPIO_Port, I2C1_SDA_Pin, GPIO_PIN_SET);
+            I2C1_BusClearDelay();
+            return HAL_GPIO_ReadPin(I2C1_Bus_GPIO_Port, I2C1_SDA_Pin) == GPIO_PIN_SET
+                ? HAL_OK : HAL_BUSY;
+        }
+    }
+    return HAL_BUSY;
+}
+
+HAL_StatusTypeDef I2C1_RecoverPeripheral(void)
+{
+    HAL_StatusTypeDef status = HAL_I2C_DeInit(&hi2c1);
+    if (status != HAL_OK)
+        return status;
+
+    GPIO_InitTypeDef pins = {0};
+    pins.Pin = I2C1_SCL_Pin | I2C1_SDA_Pin;
+    pins.Mode = GPIO_MODE_OUTPUT_OD;
+    pins.Pull = GPIO_NOPULL;
+    pins.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_WritePin(I2C1_Bus_GPIO_Port, pins.Pin, GPIO_PIN_SET);
+    HAL_GPIO_Init(I2C1_Bus_GPIO_Port, &pins);
+
+    status = I2C1_ClearBus();
+    HAL_GPIO_WritePin(I2C1_Bus_GPIO_Port, pins.Pin, GPIO_PIN_SET);
+
+    __HAL_RCC_I2C1_FORCE_RESET();
+    __DSB();
+    __HAL_RCC_I2C1_RELEASE_RESET();
+
+    /* HAL restores the alternate-function pins even if bus clearing failed. */
+    HAL_StatusTypeDef init_status = HAL_I2C_Init(&hi2c1);
+    return init_status != HAL_OK ? init_status : status;
+}
 /* USER CODE END 0 */
 
 /**

@@ -26,9 +26,14 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "adc.h"
+#include "i2c.h"
+#include "sensor_store.h"
+#include "ssp.h"
 #include "usart.h"
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -38,7 +43,28 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define MOTION_DATA_READY (1U << 0)
 
+#define MOTION_WAIT_TICKS pdMS_TO_TICKS(100)
+#define MOTION_RETRY_TICKS pdMS_TO_TICKS(250)
+#define MAX_I2C_FAILURES  3U
+#define MAX_MISSING_INTERRUPTS 3U
+
+#define MOTION_WINDOW    100U
+#define FILTER_ALPHA     0.03093f
+
+#define IMPACT_THRESHOLD 0.10f
+
+#define VIB_RMS_ON       0.025f
+#define VIB_RMS_OFF      0.012f
+
+#define VIB_ON_WINDOWS   3U
+#define VIB_OFF_WINDOWS  5U
+
+#define TELEMETRY_PERIOD_TICKS pdMS_TO_TICKS(1000)
+#define TELEMETRY_SLOW_TICKS   pdMS_TO_TICKS(5000)
+#define MOTION_MAX_AGE_MS      2500U
+#define ENV_MAX_AGE_MS         12000U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -51,6 +77,22 @@
 ADXL345_Data_t acc;
 static uint32_t rainAdc;
 static DHT22_Data_t dht22;
+
+static float gx, gy, gz;
+static float sum_sq;
+static float peak_sq;
+static uint32_t sample_count;
+static uint8_t initialized = 0;
+
+static uint8_t vibration_active;
+static uint32_t vibration_events;
+
+static uint32_t vib_above_count = 0;
+static uint32_t vib_below_count = 0;
+static uint32_t impact_events = 0;
+
+static volatile TaskHandle_t overflow_task;
+static const signed char * volatile overflow_task_name;
 /* USER CODE END Variables */
 /* Definitions for statusTask */
 osThreadId_t statusTaskHandle;
@@ -63,7 +105,7 @@ const osThreadAttr_t statusTask_attributes = {
 osThreadId_t motionTaskHandle;
 const osThreadAttr_t motionTask_attributes = {
   .name = "motionTask",
-  .stack_size = 256 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityHigh,
 };
 /* Definitions for environmentTask */
@@ -97,6 +139,11 @@ const osMutexAttr_t sensorMutex_attributes = {
 /* USER CODE BEGIN FunctionPrototypes */
 static HAL_StatusTypeDef ReadRainAdc(uint32_t *value);
 static void LogEnvironment(HAL_StatusTypeDef rainStatus, HAL_StatusTypeDef dhtStatus);
+static HAL_StatusTypeDef Motion_Configure(void);
+static void Motion_LogFault(const char *step, HAL_StatusTypeDef status);
+static void Motion_Process(const ADXL345_Data_t *a);
+static void Vibration_Detect(float rms);
+static bool SendTelemetryFrame(const char *frame, int length);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -117,6 +164,15 @@ void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName)
    /* Run time stack overflow checking is performed if
    configCHECK_FOR_STACK_OVERFLOW is defined to 1 or 2. This hook function is
    called if a stack overflow is detected. */
+    taskDISABLE_INTERRUPTS();
+
+    overflow_task = xTask;
+    overflow_task_name = pcTaskName;
+
+    for (;;)
+    {
+        __NOP();
+    }
 }
 /* USER CODE END 4 */
 
@@ -150,7 +206,8 @@ void MX_FREERTOS_Init(void) {
   sensorMutexHandle = osMutexNew(&sensorMutex_attributes);
 
   /* USER CODE BEGIN RTOS_MUTEX */
-  /* add mutexes, ... */
+  if (sensorMutexHandle == NULL)
+    Error_Handler();
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
@@ -223,32 +280,89 @@ void StartDefaultTask(void *argument)
 void StartTask02(void *argument)
 {
   /* USER CODE BEGIN StartTask02 */
-  char buf[96];
-  HAL_StatusTypeDef status;
-
-  while ((status = ADXL345_Init()) != HAL_OK)
-  {
-    snprintf(buf, sizeof(buf), "[AXI] init failed (status %d)\r\n",
-             (int)status);
-    HAL_UART_Transmit(&huart1, (uint8_t *)buf, strlen(buf), 100);
-    osDelay(2000);
-  }
-  osDelay(20);  // Allow the first sample after enabling measurement.
+  bool resetI2c = false;
 
   for (;;)
   {
-    status = ADXL345_ReadXYZ(&acc);
-    if (status == HAL_OK)
+    if (resetI2c)
     {
-      snprintf(buf, sizeof(buf), "[AXI] X: %ld Y: %ld Z: %ld mg\r\n",
-               (long)(acc.x * 1000.0f), (long)(acc.y * 1000.0f), (long)(acc.z * 1000.0f));
+      HAL_StatusTypeDef status = I2C1_RecoverPeripheral();
+      if (status != HAL_OK)
+      {
+        SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+        Motion_LogFault("I2C recovery failed", status);
+        osDelay(MOTION_RETRY_TICKS);
+        continue;
+      }
     }
-    else
+
+    if (Motion_Configure() != HAL_OK)
     {
-      snprintf(buf, sizeof(buf), "[AXI] read failed (status %d)\r\n", (int)status);
+      resetI2c = true;
+      osDelay(MOTION_RETRY_TICKS);
+      continue;
     }
-    HAL_UART_Transmit(&huart1, (uint8_t *)buf, strlen(buf), 100);
-    osDelay(2000);
+
+    resetI2c = false;
+    initialized = 0;
+    sample_count = 0;
+    sum_sq = 0.0f;
+    peak_sq = 0.0f;
+    vibration_active = 0;
+    vib_above_count = 0;
+    vib_below_count = 0;
+    unsigned int readFailures = 0;
+    unsigned int missingInterrupts = 0;
+
+    for (;;)
+    {
+      uint32_t flags = osThreadFlagsWait(MOTION_DATA_READY, osFlagsWaitAny, MOTION_WAIT_TICKS);
+      bool timedOut = flags == osFlagsErrorTimeout;
+      if (!timedOut && (flags & osFlagsError))
+      {
+        SensorStore_InvalidateMotion(0);
+        Motion_LogFault("INT1 flag wait failed", HAL_ERROR);
+        break;
+      }
+
+      if (!timedOut)
+        missingInterrupts = 0;
+
+      /* A timeout read can release a DATA_READY line held high after a bad read. */
+      HAL_StatusTypeDef status = ADXL345_ReadXYZ(&acc);
+      if (status != HAL_OK)
+      {
+        SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+        Motion_LogFault("XYZ read failed", status);
+        if (++readFailures >= MAX_I2C_FAILURES)
+        {
+          resetI2c = true;
+          break;
+        }
+        continue;
+      }
+
+      readFailures = 0;
+      if (timedOut)
+      {
+        if (++missingInterrupts >= MAX_MISSING_INTERRUPTS)
+        {
+          SensorStore_InvalidateMotion(0);
+          Motion_LogFault("INT1 missing despite successful reads", HAL_OK);
+          break;
+        }
+        continue;
+      }
+
+      if (!initialized)
+      {
+        static const uint8_t message[] = "[AXI] INT1 sampling active\r\n";
+        HAL_UART_Transmit(&huart1, message, sizeof(message) - 1U, 100);
+      }
+      Motion_Process(&acc);
+    }
+
+    osDelay(MOTION_RETRY_TICKS);
   }
   /* USER CODE END StartTask02 */
 }
@@ -277,6 +391,19 @@ void StartTask03(void *argument)
     {
       lastDhtTick = now;
       HAL_StatusTypeDef dhtStatus = DHT22_Read(&dht22);
+      EnvironmentSnapshot_t snapshot = { .timestamp_ms = HAL_GetTick() };
+      if (dhtStatus == HAL_OK && dht22.valid)
+      {
+        snapshot.temperature = dht22.temperature;
+        snapshot.humidity = dht22.humidity;
+        snapshot.valid_mask = ENV_VALID_TEMP | ENV_VALID_RH;
+      }
+      if (rainStatus == HAL_OK)
+      {
+        snapshot.rain_raw = (uint16_t)rainAdc;
+        snapshot.valid_mask |= ENV_VALID_RAIN;
+      }
+      SensorStore_UpdateEnvironment(&snapshot);
       LogEnvironment(rainStatus, dhtStatus);
     }
 
@@ -300,6 +427,7 @@ void StartTask04(void *argument)
   /* Infinite loop */
   for(;;)
   {
+    // TODO: solder the module properly
     osDelay(1);
   }
   /* USER CODE END StartTask04 */
@@ -315,25 +443,109 @@ void StartTask04(void *argument)
 void StartTask05(void *argument)
 {
   /* USER CODE BEGIN StartTask05 */
-    static const char message[] =
-        ".\r\n";
+  static char frame[SSP_MAX_FRAME_LENGTH + 1U];
+  uint32_t seq = 0;
+  /* Stagger publication so the 5 s environment read can finish first. */
+  osDelay(pdMS_TO_TICKS(100));
+  uint32_t next = osKernelGetTickCount();
+  uint32_t lastSlowTick = next;
+  uint8_t heartbeatFlags = 0;
 
-    for (;;)
+  for (;;)
+  {
+    uint32_t now = osKernelGetTickCount();
+    MotionSnapshot_t motion;
+    SensorStore_GetMotion(&motion);
+    if ((HAL_GetTick() - motion.timestamp_ms) > MOTION_MAX_AGE_MS)
+      motion.flags &= (uint8_t)~MOT_FLAG_VALID;
+
+    int length = SSP_EncodeMotion(frame, sizeof(frame), seq++, &motion);
+    if (!SendTelemetryFrame(frame, length))
+      heartbeatFlags |= SSP_HB_UART_TX_ERROR;
+
+    if ((now - lastSlowTick) >= TELEMETRY_SLOW_TICKS)
     {
-        HAL_UART_Transmit(
-            &huart1,
-            (uint8_t *)message,
-            sizeof(message) - 1,
-            100
-        );
+      lastSlowTick = now;
+      EnvironmentSnapshot_t environment;
+      SensorStore_GetEnvironment(&environment);
+      if ((HAL_GetTick() - environment.timestamp_ms) > ENV_MAX_AGE_MS)
+        environment.valid_mask = 0;
 
-        osDelay(1000);
+      length = SSP_EncodeEnvironment(frame, sizeof(frame), seq++, &environment);
+      if (!SendTelemetryFrame(frame, length))
+        heartbeatFlags |= SSP_HB_UART_TX_ERROR;
+
+      length = SSP_EncodeHeartbeat(frame, sizeof(frame), seq++, HAL_GetTick(),
+                                   (uint32_t)xPortGetFreeHeapSize(), heartbeatFlags);
+      heartbeatFlags = SendTelemetryFrame(frame, length) ? 0U : SSP_HB_UART_TX_ERROR;
     }
+
+    next += TELEMETRY_PERIOD_TICKS;
+    if (osDelayUntil(next) != osOK)
+    {
+      next = osKernelGetTickCount();
+      osDelay(1);
+    }
+  }
   /* USER CODE END StartTask05 */
 }
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+static bool SendTelemetryFrame(const char *frame, int length)
+{
+  return length > 0 && HAL_UART_Transmit(&huart6, (const uint8_t *)frame,
+                                        (uint16_t)length, 100) == HAL_OK;
+}
+
+static HAL_StatusTypeDef Motion_Configure(void)
+{
+  HAL_StatusTypeDef status = ADXL345_Init();
+  if (status != HAL_OK)
+  {
+    SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+    Motion_LogFault("sensor init failed", status);
+    return status;
+  }
+
+  osDelay(pdMS_TO_TICKS(20));
+  status = ADXL345_ReadXYZ(&acc);
+  if (status != HAL_OK)
+  {
+    SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+    Motion_LogFault("first XYZ read failed", status);
+    return status;
+  }
+
+  /* Clear the old notification before enabling the next DATA_READY edge. */
+  if (osThreadFlagsClear(MOTION_DATA_READY) & osFlagsError)
+  {
+    SensorStore_InvalidateMotion(0);
+    Motion_LogFault("clear INT1 flag failed", HAL_ERROR);
+    return HAL_ERROR;
+  }
+
+  status = ADXL345_EnableDataReady();
+  if (status != HAL_OK)
+  {
+    SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+    Motion_LogFault("interrupt setup failed", status);
+  }
+  return status;
+}
+
+static void Motion_LogFault(const char *step, HAL_StatusTypeDef status)
+{
+  unsigned long error = HAL_I2C_GetError(&hi2c1);
+  int scl = HAL_GPIO_ReadPin(I2C1_Bus_GPIO_Port, I2C1_SCL_Pin);
+  int sda = HAL_GPIO_ReadPin(I2C1_Bus_GPIO_Port, I2C1_SDA_Pin);
+  int int1 = HAL_GPIO_ReadPin(ADXL345_INT1_GPIO_Port, ADXL345_INT1_Pin);
+  char buf[112];
+  snprintf(buf, sizeof(buf), "[AXI] %s (HAL %d, I2C error 0x%lX, SCL=%d SDA=%d INT1=%d)\r\n",
+           step, (int)status, error, scl, sda, int1);
+  HAL_UART_Transmit(&huart1, (const uint8_t *)buf, strlen(buf), 100);
+}
+
 static HAL_StatusTypeDef ReadRainAdc(uint32_t *value)
 {
   HAL_StatusTypeDef status = HAL_ADC_Start(&hadc1);
@@ -373,5 +585,103 @@ static void LogEnvironment(HAL_StatusTypeDef rainStatus, HAL_StatusTypeDef dhtSt
   HAL_UART_Transmit(&huart1, (const uint8_t *)buf, strlen(buf), 100);
 }
 
+static void Motion_Process(const ADXL345_Data_t *a)
+{
+    if (!initialized)
+    {
+        gx = a->x;
+        gy = a->y;
+        gz = a->z;
+        initialized = 1;
+    }
+
+    gx += FILTER_ALPHA * (a->x - gx);
+    gy += FILTER_ALPHA * (a->y - gy);
+    gz += FILTER_ALPHA * (a->z - gz);
+
+    float vx = a->x - gx;
+    float vy = a->y - gy;
+    float vz = a->z - gz;
+
+    float mag_sq = vx*vx + vy*vy + vz*vz;
+
+    sum_sq += mag_sq;
+
+    if (mag_sq > peak_sq)
+        peak_sq = mag_sq;
+
+    if (++sample_count >= MOTION_WINDOW)
+    {
+        float rms = sqrtf(sum_sq / sample_count);
+        float peak = sqrtf(peak_sq);
+
+        float roll = atan2f(gy, gz) * 57.29578f;
+
+        float pitch = atan2f(
+            -gx, sqrtf(gy*gy + gz*gz)
+        ) * 57.29578f;
+
+        float crest = (rms > 0.001f)
+                    ? peak / rms : 0.0f;
+
+        Vibration_Detect(rms);
+        bool impact = peak >= IMPACT_THRESHOLD;
+        if (impact)
+            impact_events++;
+
+        MotionSnapshot_t snapshot = {
+            .rms = rms,
+            .peak = peak,
+            .roll = roll,
+            .pitch = pitch,
+            .crest_factor = crest,
+            .timestamp_ms = HAL_GetTick(),
+            .vibration_events = vibration_events,
+            .impact_events = impact_events,
+            .flags = MOT_FLAG_VALID | (vibration_active ? MOT_FLAG_VIBRATION : 0U) |
+                     (impact ? MOT_FLAG_IMPACT : 0U),
+        };
+        SensorStore_UpdateMotion(&snapshot);
+
+        sample_count = 0;
+        sum_sq = 0;
+        peak_sq = 0;
+    }
+}
+
+static void Vibration_Detect(float rms)
+{
+    if (!vibration_active)
+    {
+        vib_below_count = 0;
+
+        if (rms >= VIB_RMS_ON)
+            vib_above_count++;
+        else
+            vib_above_count = 0;
+
+        if (vib_above_count >= VIB_ON_WINDOWS)
+        {
+            vibration_active = 1;
+            vibration_events++;
+            vib_above_count = 0;
+        }
+    }
+    else
+    {
+        vib_above_count = 0;
+
+        if (rms <= VIB_RMS_OFF)
+            vib_below_count++;
+        else
+            vib_below_count = 0;
+
+        if (vib_below_count >= VIB_OFF_WINDOWS)
+        {
+            vibration_active = 0;
+            vib_below_count = 0;
+        }
+    }
+}
 /* USER CODE END Application */
 
