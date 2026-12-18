@@ -76,6 +76,8 @@ HAL_StatusTypeDef I2C1_RecoverPeripheral(void);
 #define STATUS_LED_GPIO_Port GPIOC
 #define Raindrops_Pin GPIO_PIN_0
 #define Raindrops_GPIO_Port GPIOA
+#define Soil_Pin GPIO_PIN_1
+#define Soil_GPIO_Port GPIOA
 #define DHT22_Pin GPIO_PIN_12
 #define DHT22_GPIO_Port GPIOB
 #define ADXL345_INT1_Pin GPIO_PIN_14
