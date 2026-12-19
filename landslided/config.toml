@@ -1,0 +1,42 @@
+[gateway]
+node_id = "duo-s-01"
+log_level = "INFO"
+
+[serial]
+device = "/dev/ttyS1"
+baudrate = 115200
+timeout_s = 0.25
+reconnect_s = 2.0
+
+[mqtt]
+host = "localhost"
+port = 1883
+qos = 1
+keepalive_s = 30
+max_pending = 32
+# username = "gateway"
+# password_env = "LANDSLIDED_MQTT_PASSWORD"
+# tls = true
+# ca_file = "/etc/ssl/certs/ca-certificates.crt"
+
+[health]
+motion_timeout_s = 4.0
+environment_timeout_s = 15.0
+heartbeat_timeout_s = 15.0
+diagnostics_interval_s = 5.0
+
+[storage]
+enabled = true
+path = "/var/lib/landslided/outbox.db"
+max_pending_mb = 256
+min_free_mb = 256
+max_age_days = 7
+batch_size = 32
+flush_interval_s = 1.0
+queue_capacity = 256
+shutdown_timeout_s = 3.0
+clock_sync_file = "/run/landslided-clock-synced"
+
+[delivery]
+max_inflight = 10
+replay_rate_per_sec = 10.0

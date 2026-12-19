@@ -65,6 +65,10 @@
 #define TELEMETRY_SLOW_TICKS   pdMS_TO_TICKS(5000)
 #define MOTION_MAX_AGE_MS      2500U
 #define ENV_MAX_AGE_MS         12000U
+
+#define ENV_ADC_DONE    (1U << 0)
+#define ENV_ADC_ERROR   (1U << 1)
+#define ENV_ADC_FLAGS   (ENV_ADC_DONE | ENV_ADC_ERROR)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -75,7 +79,8 @@
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 ADXL345_Data_t acc;
-static uint32_t rainAdc;
+/* ADC1 DMA writes one halfword per rank, in rain then soil order. */
+_Alignas(uint32_t) static volatile uint16_t environmentAdc[2];
 static DHT22_Data_t dht22;
 
 static float gx, gy, gz;
@@ -137,8 +142,9 @@ const osMutexAttr_t sensorMutex_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-static HAL_StatusTypeDef ReadRainAdc(uint32_t *value);
-static void LogEnvironment(HAL_StatusTypeDef rainStatus, HAL_StatusTypeDef dhtStatus);
+static HAL_StatusTypeDef ReadEnvironmentAdc(void);
+static void LogEnvironment(const EnvironmentSnapshot_t *snapshot,
+                           HAL_StatusTypeDef adcStatus, HAL_StatusTypeDef dhtStatus);
 static HAL_StatusTypeDef Motion_Configure(void);
 static void Motion_LogFault(const char *step, HAL_StatusTypeDef status);
 static void Motion_Process(const ADXL345_Data_t *a);
@@ -377,39 +383,72 @@ void StartTask02(void *argument)
 void StartTask03(void *argument)
 {
   /* USER CODE BEGIN StartTask03 */
-  const uint32_t rainPeriod = pdMS_TO_TICKS(100);
-  const uint32_t dhtPeriod = pdMS_TO_TICKS(5000);
-  uint32_t rainTick = osKernelGetTickCount();
-  uint32_t lastDhtTick = rainTick;
+  const uint32_t samplePeriod = pdMS_TO_TICKS(100);
+  const uint32_t rainPeriod = pdMS_TO_TICKS(1000);
+  const uint32_t slowPeriod = pdMS_TO_TICKS(5000);
+  uint32_t sampleTick = osKernelGetTickCount();
+  uint32_t lastRainTick = sampleTick - rainPeriod;
+  uint32_t lastSlowTick = sampleTick;
+  uint32_t soilSum = 0;
+  uint32_t soilSamples = 0;
+  EnvironmentSnapshot_t snapshot = {0};
 
   for (;;)
   {
-    HAL_StatusTypeDef rainStatus = ReadRainAdc(&rainAdc);
-
     uint32_t now = osKernelGetTickCount();
-    if ((now - lastDhtTick) >= dhtPeriod)
+    const bool slowDue = (now - lastSlowTick) >= slowPeriod;
+    const bool rainDue = (now - lastRainTick) >= rainPeriod;
+    HAL_StatusTypeDef adcStatus = ReadEnvironmentAdc();
+    HAL_StatusTypeDef dhtStatus = HAL_ERROR;
+
+    if (slowDue)
     {
-      lastDhtTick = now;
-      HAL_StatusTypeDef dhtStatus = DHT22_Read(&dht22);
-      EnvironmentSnapshot_t snapshot = { .timestamp_ms = HAL_GetTick() };
+      lastSlowTick = now;
+      snapshot.valid_mask &= (uint8_t)~(ENV_VALID_TEMP | ENV_VALID_RH | ENV_VALID_SOIL);
+
+      if (soilSamples > 0)
+      {
+        snapshot.soil_raw = (uint16_t)((soilSum + soilSamples / 2U) / soilSamples);
+        snapshot.valid_mask |= ENV_VALID_SOIL;
+      }
+      soilSum = 0;
+      soilSamples = 0;
+
+      dhtStatus = DHT22_Read(&dht22);
       if (dhtStatus == HAL_OK && dht22.valid)
       {
         snapshot.temperature = dht22.temperature;
         snapshot.humidity = dht22.humidity;
-        snapshot.valid_mask = ENV_VALID_TEMP | ENV_VALID_RH;
+        snapshot.valid_mask |= ENV_VALID_TEMP | ENV_VALID_RH;
       }
-      if (rainStatus == HAL_OK)
-      {
-        snapshot.rain_raw = (uint16_t)rainAdc;
-        snapshot.valid_mask |= ENV_VALID_RAIN;
-      }
-      SensorStore_UpdateEnvironment(&snapshot);
-      LogEnvironment(rainStatus, dhtStatus);
     }
 
-    rainTick += rainPeriod;
-    if (osDelayUntil(rainTick) != osOK)
-      rainTick = osKernelGetTickCount();
+    /* A scan at the reporting boundary belongs to the next soil window. */
+    if (adcStatus == HAL_OK)
+    {
+      soilSum += environmentAdc[1];
+      ++soilSamples;
+    }
+
+    if (rainDue || slowDue)
+    {
+      lastRainTick = now;
+      snapshot.valid_mask &= (uint8_t)~ENV_VALID_RAIN;
+      if (adcStatus == HAL_OK)
+      {
+        snapshot.rain_raw = environmentAdc[0];
+        snapshot.valid_mask |= ENV_VALID_RAIN;
+      }
+      snapshot.timestamp_ms = HAL_GetTick();
+      SensorStore_UpdateEnvironment(&snapshot);
+    }
+
+    if (slowDue)
+      LogEnvironment(&snapshot, adcStatus, dhtStatus);
+
+    sampleTick += samplePeriod;
+    if (osDelayUntil(sampleTick) != osOK)
+      sampleTick = osKernelGetTickCount();
   }
   /* USER CODE END StartTask03 */
 }
@@ -546,34 +585,68 @@ static void Motion_LogFault(const char *step, HAL_StatusTypeDef status)
   HAL_UART_Transmit(&huart1, (const uint8_t *)buf, strlen(buf), 100);
 }
 
-static HAL_StatusTypeDef ReadRainAdc(uint32_t *value)
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
-  HAL_StatusTypeDef status = HAL_ADC_Start(&hadc1);
-  if (status != HAL_OK)
-    return status;
-
-  status = HAL_ADC_PollForConversion(&hadc1, 5);
-  if (status == HAL_OK)
-    *value = HAL_ADC_GetValue(&hadc1);
-
-  HAL_StatusTypeDef stopStatus = HAL_ADC_Stop(&hadc1);
-  return status == HAL_OK ? stopStatus : status;
+  if (hadc == &hadc1 && environmentTaskHandle != NULL)
+    osThreadFlagsSet(environmentTaskHandle, ENV_ADC_DONE);
 }
 
-static void LogEnvironment(HAL_StatusTypeDef rainStatus, HAL_StatusTypeDef dhtStatus)
+void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
 {
-  char buf[96];
-  if (rainStatus == HAL_OK)
-    snprintf(buf, sizeof(buf), "[ENV] Rain ADC %lu", (unsigned long)rainAdc);
+  if (hadc == &hadc1 && environmentTaskHandle != NULL)
+    osThreadFlagsSet(environmentTaskHandle, ENV_ADC_ERROR);
+}
+
+static HAL_StatusTypeDef ReadEnvironmentAdc(void)
+{
+  if (HAL_DMA_GetState(hadc1.DMA_Handle) == HAL_DMA_STATE_TIMEOUT)
+  {
+    HAL_StatusTypeDef status = HAL_DMA_Init(hadc1.DMA_Handle);
+    if (status != HAL_OK)
+      return status;
+  }
+
+  if (osThreadFlagsClear(ENV_ADC_FLAGS) & osFlagsError)
+    return HAL_ERROR;
+
+  HAL_StatusTypeDef status = HAL_ADC_Start_DMA(&hadc1, (uint32_t *)environmentAdc, 2U);
+  if (status != HAL_OK)
+  {
+    HAL_ADC_Stop_DMA(&hadc1);
+    return status;
+  }
+
+  uint32_t flags = osThreadFlagsWait(ENV_ADC_FLAGS, osFlagsWaitAny, pdMS_TO_TICKS(5));
+  HAL_StatusTypeDef stopStatus = HAL_ADC_Stop_DMA(&hadc1);
+  if (flags == osFlagsErrorTimeout)
+    return HAL_TIMEOUT;
+  if ((flags & (osFlagsError | ENV_ADC_ERROR)) || !(flags & ENV_ADC_DONE))
+    return HAL_ERROR;
+
+  return stopStatus;
+}
+
+static void LogEnvironment(const EnvironmentSnapshot_t *snapshot,
+                           HAL_StatusTypeDef adcStatus, HAL_StatusTypeDef dhtStatus)
+{
+  char buf[112];
+  if (snapshot->valid_mask & ENV_VALID_RAIN)
+    snprintf(buf, sizeof(buf), "[ENV] Rain ADC %u", (unsigned int)snapshot->rain_raw);
   else
-    snprintf(buf, sizeof(buf), "[ENV] Rain ADC failed (HAL %d)", (int)rainStatus);
+    snprintf(buf, sizeof(buf), "[ENV] Rain ADC failed (HAL %d)", (int)adcStatus);
 
   size_t used = strlen(buf);
-  if (dhtStatus == HAL_OK)
+  if (snapshot->valid_mask & ENV_VALID_SOIL)
+    snprintf(&buf[used], sizeof(buf) - used, " | Soil ADC avg %u", (unsigned int)snapshot->soil_raw);
+  else
+    snprintf(&buf[used], sizeof(buf) - used, " | Soil ADC unavailable");
+
+  used = strlen(buf);
+  if (snapshot->valid_mask & ENV_VALID_TEMP)
   {
-    float tempTenths = dht22.temperature * 10.0f;
+    float tempTenths = snapshot->temperature * 10.0f;
     long temperature = (long)((tempTenths < 0.0f ? -tempTenths : tempTenths) + 0.5f);
-    unsigned long humidity = (unsigned long)(dht22.humidity * 10.0f + 0.5f);
+    unsigned long humidity = (unsigned long)(snapshot->humidity * 10.0f + 0.5f);
     snprintf(&buf[used], sizeof(buf) - used, " | %s%ld.%ld C, %lu.%lu %%RH\r\n",
              tempTenths < 0.0f ? "-" : "", temperature / 10, temperature % 10,
              humidity / 10, humidity % 10);

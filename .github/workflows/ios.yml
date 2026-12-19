@@ -1,0 +1,104 @@
+name: Build SlopeWatch iOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - iosnode/**
+      - .github/workflows/ios.yml
+  pull_request:
+    paths:
+      - iosnode/**
+      - .github/workflows/ios.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+        working-directory: iosnode
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify toolchain and simulator
+        run: |
+          mkdir -p build/logs
+          {
+            test -x "$DEVELOPER_DIR/usr/bin/xcodebuild" || {
+              echo "Xcode 16.4 is unavailable at $DEVELOPER_DIR" >&2
+              exit 1
+            }
+            xcodebuild -version
+            swift --version
+            xcodebuild -showsdks
+            xcrun simctl list devices available
+          } 2>&1 | tee build/logs/toolchain.log
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen 2>&1 | tee build/logs/xcodegen-install.log
+          xcodegen --version
+
+      - name: Generate project
+        run: xcodegen generate 2>&1 | tee build/logs/xcodegen.log
+
+      - name: Verify app launch in simulator
+        run: |
+          xcodebuild -project SlopeWatch.xcodeproj \
+            -scheme SlopeWatch \
+            -destination 'platform=iOS Simulator,name=iPhone SE (3rd generation),OS=18.5' \
+            -derivedDataPath build/simulator \
+            -resultBundlePath build/LaunchTests.xcresult \
+            -parallel-testing-enabled NO \
+            test 2>&1 | tee build/logs/simulator.log
+
+      - name: Build arm64 iPhone application
+        run: |
+          xcodebuild -project SlopeWatch.xcodeproj \
+            -scheme SlopeWatch \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee build/logs/device.log
+
+      - name: Verify and package unsigned app
+        run: |
+          app=build/device/Build/Products/Release-iphoneos/SlopeWatch.app
+          test "$(xcrun lipo -archs "$app/SlopeWatch")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")" = 15.0
+          mkdir -p build/package/Payload
+          ditto "$app" build/package/Payload/SlopeWatch.app
+          (cd build/package && zip -qr ../SlopeWatch.ipa Payload)
+          unzip -t build/SlopeWatch.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlopeWatch-iOS-unsigned
+          path: iosnode/build/SlopeWatch.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlopeWatch-iOS-diagnostics
+          path: |
+            iosnode/build/logs/
+            iosnode/build/LaunchTests.xcresult/
+          retention-days: 7
