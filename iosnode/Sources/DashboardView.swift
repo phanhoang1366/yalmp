@@ -236,7 +236,7 @@ struct DashboardView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            Section("Publication") {
+            Section {
                 Picker("QoS", selection: $model.mqttSettings.qos) {
                     Text("0").tag(0)
                     Text("1").tag(1)
@@ -254,6 +254,8 @@ struct DashboardView: View {
                 Stepper(value: $model.mqttSettings.maximumAgeSeconds, in: 1...300) {
                     row("Maximum queue age", "\(model.mqttSettings.maximumAgeSeconds) s")
                 }
+            } header: {
+                Text("Publication")
             } footer: {
                 Text("Use Connect to apply broker, identity and publication settings. Location consent takes effect immediately.")
             }
