@@ -2,21 +2,29 @@
 
 import json
 import logging
+from dataclasses import asdict
 from threading import Event
 
-from .config import MqttConfig
+from .config import CapabilitiesConfig, MqttConfig
 
 LOG = logging.getLogger(__name__)
 
 
 class MqttPublisher:
-    def __init__(self, config: MqttConfig, node_id: str, gateway_session_id: str) -> None:
+    def __init__(
+        self, config: MqttConfig, node_id: str, gateway_session_id: str,
+        capabilities: CapabilitiesConfig = CapabilitiesConfig(),
+    ) -> None:
         from paho.mqtt import client as mqtt
 
         self._mqtt = mqtt
         self._config = config
         self._base_topic = f"slopewatch/v1/nodes/{node_id}"
         self._identity = {"schema_version": 1, "node_id": node_id, "gateway_session_id": gateway_session_id}
+        self._metadata = {
+            **self._identity, "gateway": "landslided", "protocol": "SSP", "protocol_version": 1,
+            "capabilities": asdict(capabilities),
+        }
         self._connected = Event()
         self._announce = Event()
         self._announcement_index = 2
@@ -117,8 +125,7 @@ class MqttPublisher:
                 self.dropped += self.pending
                 self._pending.clear()
         if self._announcement_index == 0 and self.connected and self.pending < self._config.max_pending:
-            meta = {**self._identity, "gateway": "landslided", "protocol": "SSP", "protocol_version": 1}
-            if self.publish("meta", meta, retained=True):
+            if self.publish("meta", self._metadata, retained=True):
                 self._announcement_index = 1
         if self._announcement_index == 1 and self.connected and self.pending < self._config.max_pending:
             if self.publish("status", self._status(True, "connected"), retained=True):

@@ -66,13 +66,36 @@ final class TelemetryTests: XCTestCase {
         let metadata = try TelemetryJSON.metadata(MQTTSettings(), capabilities: capabilities)
         let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(metadata.utf8)) as? NSDictionary)
         XCTAssertEqual(decoded, try fixture("ios_metadata"))
-        try assertEnvelope("ios_health", .health, sequence: 5, data: [
+        var health: [String: Any] = [
             "effective_sample_rate_hz": 99.875, "gyro_rate_hz": NSNull(), "estimated_missed_motion_samples": 0,
             "battery_pct": 74.0, "motion_valid_windows": 120, "motion_invalid_windows": 1,
             "max_sample_gap_ms": 500, "max_processing_gap_ms": 500, "mqtt_submitted": 4,
             "mqtt_acknowledged": 4, "mqtt_sent_qos0": 0, "mqtt_pending": 0, "mqtt_expired": 0,
             "mqtt_capacity_drops": 0, "mqtt_dropped": 0, "mqtt_reconnects": 0, "foreground_absence_s": 0.5
-        ])
+        ]
+        try assertEnvelope("ios_health", .health, sequence: 5, data: health)
+        health["application_state"] = "background"
+        health["background_monitoring_enabled"] = true
+        health["background_location_enabled"] = true
+        health["location_updates_paused"] = false
+        health["last_motion_age_ms"] = 25
+        try assertEnvelope("ios_health_background", .health, sequence: 5, data: health)
+    }
+
+    func testBackgroundRequiresOptInAndUnpausedLocation() {
+        var context = MonitoringContext(applicationState: .background)
+        XCTAssertFalse(context.canRun)
+        context.backgroundMonitoringEnabled = true
+        XCTAssertFalse(context.canRun)
+        context.backgroundLocationEnabled = true
+        XCTAssertTrue(context.canRun)
+        context.locationUpdatesPaused = true
+        XCTAssertFalse(context.canRun)
+        context.locationUpdatesPaused = false
+        context.backgroundMonitoringEnabled = false
+        XCTAssertFalse(context.canRun)
+        context.applicationState = .active
+        XCTAssertTrue(context.canRun)
     }
 
     func testQueueKeepsFreshRecordsAndIdentities() {

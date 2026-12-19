@@ -9,6 +9,8 @@ python common/mqtt_subscriber.py BROKER --tls
 
 The subscriber uses Paho and falls back to the copy bundled with the gateway. The gateway examples in `fixtures/mqtt` were generated with the existing Python serializers using representative test values. The iOS examples are serialization fixtures. The coordinates are illustrative.
 
+The subscriber adds `observed_at` to each output line. This is the subscriber's UTC reception time and leaves the published payload intact.
+
 | Field | Meaning |
 |---|---|
 | `schema_version`, `node_id` | Shared envelope version and node identity |
@@ -18,5 +20,7 @@ The subscriber uses Paho and falls back to the copy bundled with the gateway. Th
 | `mcu_uptime_ms`, `gateway_session_id`, `received_at` | Existing gateway fields with their original meanings. |
 
 On the iPhone, sequence numbers advance when messages are created. QoS 1 retransmissions keep the same `node_id`, `session_id` and `sequence`. Queue expiry and drops can leave sequence gaps, and current health may arrive before older queued telemetry. Retained status and metadata sit outside the measurement sequence.
+
+Retained metadata can include a `capabilities` object mapping measurement names to booleans. Shared names include `accelerometer`, `gyroscope`, `device_motion`, `pressure`, `location`, and `battery`. An absent key means the publisher did not advertise that capability. The gateway also reports its environmental capabilities from the optional `[capabilities]` table in `landslided/config.toml`. Omitted settings use the current STM32 pipeline defaults. Set a supported measurement to `false` if it is absent from the deployment. Enabling a measurement without a gateway telemetry path is a configuration error. Use diagnostics and individual measurement validity to determine current sensor health.
 
 MOT shares `rms_g`, `peak_g`, `roll_deg`, `pitch_deg`, `valid`, `impact` and `vibration_active`. The iPhone adds `crest_factor`. Invalid windows carry null measurements and may retain the last known vibration state alongside `valid: false`. iPhone ENV adds `pressure_hpa` and omits unsupported sensors. POS uses decimal degrees, meters, the original UTC `fix_at`, and `fix_age_s` measured when the fix was accepted.

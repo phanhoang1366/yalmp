@@ -66,6 +66,10 @@ final class MQTTConnectionTests: XCTestCase {
         XCTAssertTrue(contender.connect(timeout: 3))
         wait(for: [connectionLost], timeout: 5)
 
+        publisher.updateMonitoring(MonitoringContext(
+            applicationState: .background, backgroundMonitoringEnabled: true,
+            backgroundLocationEnabled: true
+        ))
         let now = MeasurementTime.now()
         publisher.motion(window(rms: 0.04), time: MeasurementTime(uptime: now.uptime - 20, date: now.date), session: session)
         let stamp = Date(timeIntervalSince1970: 1_797_683_696)

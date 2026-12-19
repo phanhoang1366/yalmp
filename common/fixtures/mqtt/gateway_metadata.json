@@ -1,0 +1,21 @@
+{
+  "capabilities": {
+    "accelerometer": true,
+    "air_temperature": true,
+    "battery": false,
+    "device_motion": false,
+    "gyroscope": false,
+    "location": false,
+    "magnetometer": false,
+    "pressure": false,
+    "relative_humidity": true,
+    "soil_moisture": true,
+    "surface_wetness": true
+  },
+  "gateway": "landslided",
+  "gateway_session_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "node_id": "duo-s-01",
+  "protocol": "SSP",
+  "protocol_version": 1,
+  "schema_version": 1
+}

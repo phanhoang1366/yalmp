@@ -12,7 +12,7 @@ struct StreamStatus {
     var missed = 0
     var maximumSampleGap = 0.0
     private var firstTimestamp: TimeInterval?
-    private var lastTimestamp: TimeInterval?
+    private(set) var lastTimestamp: TimeInterval?
     private var intervals = 0
     private var lastArrival: TimeInterval?
 
@@ -84,6 +84,7 @@ final class MotionSensors {
     private var lastMotionArrival: TimeInterval?
     private var lastPressureArrival: TimeInterval?
     private var motionInterrupted = false
+    private var dashboardVisible = true
     private var windowHandler: ((MotionWindow, MeasurementTime) -> Void)?
     private var pressureHandler: ((Double?, MeasurementTime) -> Void)?
 
@@ -130,9 +131,13 @@ final class MotionSensors {
 
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now(), repeating: .milliseconds(200), leeway: .milliseconds(25))
+            var lastSnapshotAt = -Double.infinity
             timer.setEventHandler { [weak self] in
                 guard let self, self.session == session else { return }
                 self.checkFreshness(maximumMotionGap: rules.maximumGap)
+                let now = ProcessInfo.processInfo.systemUptime
+                guard self.dashboardVisible || now - lastSnapshotAt >= 1 else { return }
+                lastSnapshotAt = now
                 publish(self.snapshot)
             }
             self.timer = timer
@@ -142,6 +147,10 @@ final class MotionSensors {
 
     func stop() {
         queue.async { self.stopStreams() }
+    }
+
+    func setDashboardVisible(_ visible: Bool) {
+        queue.async { self.dashboardVisible = visible }
     }
 
     private func stopStreams() {

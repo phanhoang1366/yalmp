@@ -110,6 +110,7 @@ jobs:
           app=build/device/Build/Products/Release-iphoneos/SlopeWatch.app
           test "$(xcrun lipo -archs "$app/SlopeWatch")" = arm64
           test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")" = 15.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' "$app/Info.plist")" = location
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = "$GITHUB_RUN_NUMBER"
           /usr/libexec/PlistBuddy -c 'Print :NSMotionUsageDescription' "$app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :NSLocationWhenInUseUsageDescription' "$app/Info.plist"

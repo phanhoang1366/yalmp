@@ -17,6 +17,7 @@ struct MQTTDiagnostics {
     var invalidWindows = 0
     var maximumSampleGap = 0.0
     var maximumProcessingGap = 0.0
+    var lastMotionAgeMilliseconds: Double?
 }
 
 final class MQTTPublisher {
@@ -40,7 +41,7 @@ final class MQTTPublisher {
     private var flight: Flight?
     private var online = false
     private var stopping = false
-    private var foreground = true
+    private var monitoring = MonitoringContext()
     private var shouldConnect = false
     private var reconnectDelay: TimeInterval = 1
     private var nextConnect: TimeInterval = 0
@@ -53,8 +54,9 @@ final class MQTTPublisher {
     private var sequence: UInt64 = 0
     private var capabilities: [String: Bool] = [:]
     private var health: [String: Any] = [:]
-    private var lastSuspension: TimeInterval?
-    private var pausedAt: TimeInterval?
+    private var lastMotionTimestamp: TimeInterval?
+    private var lastForegroundAbsence: TimeInterval?
+    private var enteredBackgroundAt: TimeInterval?
     private var pressure: (value: Double, time: MeasurementTime)?
     private var lastPressurePublishedAt: TimeInterval?
     private var nextEnvironment: TimeInterval = 0
@@ -98,17 +100,22 @@ final class MQTTPublisher {
         }
     }
 
-    func setForeground(_ foreground: Bool) {
+    func updateMonitoring(_ context: MonitoringContext) {
         queue.async {
-            guard foreground != self.foreground else { return }
-            self.foreground = foreground
-            if foreground {
-                self.lastSuspension = self.pausedAt.map { self.now - $0 }
-                self.pausedAt = nil
+            guard self.monitoring != context else { return }
+            let couldRun = self.monitoring.canRun
+            let wasBackground = self.monitoring.applicationState == .background
+            if context.applicationState == .background, !wasBackground {
+                self.enteredBackgroundAt = self.now
+            } else if wasBackground, context.applicationState != .background {
+                self.lastForegroundAbsence = self.enteredBackgroundAt.map { self.now - $0 }
+                self.enteredBackgroundAt = nil
+            }
+            self.monitoring = context
+            if context.canRun, !couldRun {
                 self.nextConnect = self.now
                 self.tick()
-            } else {
-                self.pausedAt = self.now
+            } else if !context.canRun, couldRun {
                 self.stopConnection()
             }
             self.publishDiagnostics()
@@ -134,6 +141,7 @@ final class MQTTPublisher {
             self.session = session
             self.sequence = 0
             self.health = [:]
+            self.lastMotionTimestamp = nil
             self.pressure = nil
             self.lastPressurePublishedAt = nil
             self.nextEnvironment = self.now
@@ -151,6 +159,7 @@ final class MQTTPublisher {
             self.session = nil
             self.pressure = nil
             self.health = [:]
+            self.lastMotionTimestamp = nil
         }
     }
 
@@ -181,7 +190,7 @@ final class MQTTPublisher {
 
     func updateSensors(
         capabilities: [String: Bool], health: [String: Any], maximumSampleGap: TimeInterval,
-        maximumProcessingGap: TimeInterval,
+        maximumProcessingGap: TimeInterval, lastMotionTimestamp: TimeInterval?,
         session: UUID
     ) {
         queue.async {
@@ -191,6 +200,7 @@ final class MQTTPublisher {
                 self.announceMetadata = true
             }
             self.health = health
+            self.lastMotionTimestamp = lastMotionTimestamp
             self.diagnostics.maximumSampleGap = max(self.diagnostics.maximumSampleGap, maximumSampleGap)
             self.diagnostics.maximumProcessingGap = max(self.diagnostics.maximumProcessingGap, maximumProcessingGap)
         }
@@ -218,7 +228,7 @@ final class MQTTPublisher {
             sendNext()
             return
         }
-        guard foreground, shouldConnect else { return }
+        guard monitoring.canRun, shouldConnect else { return }
         if client == nil, time >= nextConnect { openTransport() }
         if time >= nextEnvironment, let pressure,
            pressure.time.uptime != lastPressurePublishedAt, time - pressure.time.uptime <= 5 {
@@ -248,7 +258,7 @@ final class MQTTPublisher {
     private func enqueue(
         _ kind: TelemetryKind, time: MeasurementTime, data: [String: Any], quality: [String: Any]? = nil
     ) {
-        guard foreground, shouldConnect, let record = makeRecord(kind, time: time, data: data, quality: quality)
+        guard monitoring.canRun, shouldConnect, let record = makeRecord(kind, time: time, data: data, quality: quality)
         else { return }
         pending.append(record, capacity: settings.queueCapacity - (flight?.record == nil ? 0 : 1),
                        now: now, maxAge: settings.maximumAgeSeconds)
@@ -371,7 +381,7 @@ final class MQTTPublisher {
         if flight.offline {
             closeTransport(graceful: true)
             stopping = false
-            diagnostics.state = foreground ? "Disconnected" : "Paused in background"
+            diagnostics.state = monitoring.canRun ? "Disconnected" : "Paused in background"
         } else {
             sendNext()
         }
@@ -389,7 +399,7 @@ final class MQTTPublisher {
             sendNext()
         } else {
             closeTransport(graceful: false)
-            diagnostics.state = foreground ? "Disconnected" : "Paused in background"
+            diagnostics.state = monitoring.canRun ? "Disconnected" : "Paused in background"
         }
     }
 
@@ -403,7 +413,7 @@ final class MQTTPublisher {
 
     private func connectionLost(_ reason: String) {
         if let record = flight?.record {
-            if !stopping, foreground, shouldConnect, settings.qos == 1 {
+            if !stopping, monitoring.canRun, shouldConnect, settings.qos == 1 {
                 restore(record)
             } else {
                 diagnostics.dropped += 1
@@ -411,12 +421,12 @@ final class MQTTPublisher {
         }
         closeTransport(graceful: false)
         stopping = false
-        if foreground, shouldConnect {
+        if monitoring.canRun, shouldConnect {
             diagnostics.state = "\(reason) · retry in \(Int(reconnectDelay)) s"
             nextConnect = now + reconnectDelay
             reconnectDelay = min(60, reconnectDelay * 2)
         } else {
-            diagnostics.state = foreground ? "Disconnected" : "Paused in background"
+            diagnostics.state = monitoring.canRun ? "Disconnected" : "Paused in background"
         }
         publishDiagnostics()
     }
@@ -447,12 +457,17 @@ final class MQTTPublisher {
 
     private func healthPayload() -> [String: Any] {
         var data = health
+        data["application_state"] = monitoring.applicationState.rawValue
+        data["background_monitoring_enabled"] = monitoring.backgroundMonitoringEnabled
+        data["background_location_enabled"] = monitoring.backgroundLocationEnabled
+        data["location_updates_paused"] = monitoring.locationUpdatesPaused
+        data["last_motion_age_ms"] = TelemetryJSON.nullable(motionAgeMilliseconds)
         if !settings.publishLocation { data["last_location_age_s"] = nil }
         data["motion_valid_windows"] = diagnostics.validWindows
         data["motion_invalid_windows"] = diagnostics.invalidWindows
         data["max_sample_gap_ms"] = diagnostics.maximumSampleGap * 1000
         data["max_processing_gap_ms"] = diagnostics.maximumProcessingGap * 1000
-        if let lastSuspension { data["foreground_absence_s"] = lastSuspension }
+        if let lastForegroundAbsence { data["foreground_absence_s"] = lastForegroundAbsence }
         data["mqtt_submitted"] = diagnostics.submitted
         data["mqtt_acknowledged"] = diagnostics.acknowledged
         data["mqtt_sent_qos0"] = diagnostics.sentQoS0
@@ -464,6 +479,10 @@ final class MQTTPublisher {
         return data
     }
 
+    private var motionAgeMilliseconds: Double? {
+        lastMotionTimestamp.map { max(0, now - $0) * 1000 }
+    }
+
     private func publishDiagnostics() {
         lastReport = now
         var snapshot = diagnostics
@@ -472,6 +491,7 @@ final class MQTTPublisher {
         snapshot.capacityDrops = pending.capacityDrops
         snapshot.dropped += pending.expired + pending.capacityDrops + pending.discarded
         snapshot.pending = pending.records.count + (flight?.record == nil ? 0 : 1)
+        snapshot.lastMotionAgeMilliseconds = motionAgeMilliseconds
         report(snapshot)
     }
 }

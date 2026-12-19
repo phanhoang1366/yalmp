@@ -22,6 +22,12 @@ targets:
     dependencies:
       - package: CocoaMQTT
         product: CocoaMQTT
+    info:
+      path: GeneratedInfo.plist
+      properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        UIBackgroundModes: [location]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SLOPEWATCH_BUNDLE_ID)
@@ -31,7 +37,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: SlopeWatch
         INFOPLIST_KEY_NSMotionUsageDescription: SlopeWatch uses motion and pressure sensors to monitor local conditions.
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: SlopeWatch displays the location and accuracy of measurements during acquisition.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: SlopeWatch uses location during acquisition, including when locked or using another app if background monitoring is enabled.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: SlopeWatch can publish measurements to an MQTT broker on your local network.
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

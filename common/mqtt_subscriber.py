@@ -5,7 +5,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -40,6 +40,10 @@ def decode(topic, payload):
     if suffix in {"meta", "status"}:
         if suffix == "status" and not isinstance(packet.get("online"), bool):
             raise ValueError("missing status online flag")
+        if suffix == "meta" and "capabilities" in packet:
+            capabilities = packet["capabilities"]
+            if not isinstance(capabilities, dict) or any(type(value) is not bool for value in capabilities.values()):
+                raise ValueError("capabilities must be an object of booleans")
         return packet
 
     kind = packet.get("message_type")
@@ -87,8 +91,9 @@ def decode(topic, payload):
 def check_fixtures():
     expected = {
         "gateway_motion": "MOT", "gateway_environment": "ENV", "gateway_health": "HEALTH",
+        "gateway_metadata": "meta",
         "ios_motion": "MOT", "ios_motion_invalid": "MOT", "ios_environment": "ENV",
-        "ios_position": "POS", "ios_health": "HEALTH", "ios_metadata": "meta",
+        "ios_position": "POS", "ios_health": "HEALTH", "ios_health_background": "HEALTH", "ios_metadata": "meta",
     }
     for name, kind in expected.items():
         fixture = (FIXTURES / f"{name}.json").read_bytes()
@@ -100,6 +105,22 @@ def check_fixtures():
         packet["future_optional_field"] = True
         if decode(topic, json.dumps(packet)) != packet:
             raise ValueError("optional extension rejected")
+        if kind == "meta":
+            if not packet["capabilities"]:
+                raise ValueError(f"missing advertised capabilities in {name}")
+            packet["capabilities"]["future_measurement"] = False
+            if decode(topic, json.dumps(packet)) != packet:
+                raise ValueError("unknown capability rejected")
+            del packet["capabilities"]
+            if decode(topic, json.dumps(packet)) != packet:
+                raise ValueError("older metadata without capabilities was rejected")
+            for malformed in (None, [], {"accelerometer": "true"}):
+                packet["capabilities"] = malformed
+                try:
+                    decode(topic, json.dumps(packet))
+                except ValueError:
+                    continue
+                raise ValueError("malformed capabilities were accepted")
 
     original = json.loads((FIXTURES / "ios_motion.json").read_bytes())
     topic = f"{PREFIX}/{original['node_id']}/telemetry/motion"
@@ -139,10 +160,12 @@ def subscribe(args):
                 connection.subscribe(f"{PREFIX}/+/{suffix}", qos=1)
 
     def message(_connection, _userdata, event):
+        observed_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         try:
             packet = decode(event.topic, event.payload)
             if packet is not None:
-                print(json.dumps({"topic": event.topic, "retained": event.retain, "payload": packet}), flush=True)
+                print(json.dumps({"observed_at": observed_at, "topic": event.topic,
+                                  "retained": event.retain, "payload": packet}), flush=True)
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             print(f"{event.topic}: {error}", file=sys.stderr)
 

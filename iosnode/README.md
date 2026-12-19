@@ -16,7 +16,7 @@ The bundle ID defaults to `org.slopewatch.iosnode`. Set `SLOPEWATCH_BUNDLE_ID` i
 - Raw mode estimates gravity with a 0.5 Hz low-pass filter using each sample's elapsed time. Core Motion mode uses the system gravity and user acceleration directly. Both modes use one-second windows and time-weighted RMS. Roll and pitch use the phone's device axes and the opposite of the reported gravity vector, with a face-up phone reading near zero on both axes.
 - A gap over 100 ms, a repeated or reversed timestamp, or coverage below 80% invalidates the affected window by default. Gaps and invalid timestamps reset the gravity filter. All invalid windows reset the persistence timers and preserve the last known vibration state. The default impact threshold is 0.10 g. Sustained vibration triggers at 0.025 g for three valid seconds and releases at 0.012 g for five valid seconds.
 - Pressure is shown in hPa. The default Balanced location mode requests a fix at startup and every five minutes. Settings also offers Disabled, Startup only, Portable (60 seconds), Power saving (15 minutes), and Continuous. **Refresh location** starts an immediate one-shot request and resets the interval. A failed one-shot request retries once after 10 seconds. A fix must satisfy the freshness limit to be accepted. The last accepted fix stays visible with its original timestamp, age, accuracy, and a stale indicator once it exceeds that limit. Battery values are polled about every 30 seconds.
-- Start opens a fresh acquisition session, as do changes to motion or deployment settings while sampling. Changing location settings takes effect independently. Stop or backgrounding ends the session and cancels location activity. The screen can be kept awake during active acquisition. Monitor values refresh at about 5 Hz.
+- Start opens a fresh acquisition session, as do changes to motion or deployment settings while sampling. Changing location settings takes effect independently. Stop ends the session and cancels location activity. Backgrounding also ends it by default. Monitor values refresh at about 5 Hz while visible.
 - Synthetic tests compare raw motion at 50, 100 and 200 Hz with a 0.002 g cross-rate RMS tolerance. They also cover irregular sampling, impact, tilt, coverage and invalid-window recovery.
 
 ## MQTT
@@ -27,7 +27,7 @@ The app uses the TCP product of CocoaMQTT 2.4.2 over MQTT 3.1.1. CocoaMQTT's TCP
 
 One MOT record is created for each finalized window while publication is enabled. An interrupted window may finalize early with `valid: false`, null measurements and a quality reason. No windows are manufactured for suspended time. The app publishes pressure every five seconds when it has a fresh reading, position on newly accepted fixes when allowed, and health every ten seconds during acquisition while connected. These are the default intervals. The telemetry contract and fixture commands are in [the shared MQTT notes](../common/README.md).
 
-The app queues up to 128 records in RAM by default and expires records older than 60 seconds, measured against monotonic time. Retries preserve the original message, timestamp and sequence. QoS 1 acknowledgements and QoS 0 sends are counted independently. A successful QoS 0 send indicates submission to the socket. Health, retained status and retained metadata reflect current state when the broker reconnects. Suspension ends acquisition and clears pending MQTT telemetry. Returning to the foreground reconnects MQTT if it was connected or retrying before suspension. Start acquisition again to open a new sensor session.
+The app queues up to 128 records in RAM by default and expires records older than 60 seconds, measured against monotonic time. Retries preserve the original message, timestamp and sequence. QoS 1 acknowledgements and QoS 0 sends are counted independently. A successful QoS 0 send indicates submission to the socket. Health, retained status and retained metadata reflect current state when the broker reconnects. In foreground-only mode, backgrounding ends acquisition and clears the MQTT queue. Returning to the foreground reconnects MQTT if requested. Start acquisition again to open a new sensor session.
 
 ## iPhone 6s validation checklist
 
@@ -45,3 +45,23 @@ The app queues up to 128 records in RAM by default and expires records older tha
 2. Connect the iPhone to the same broker and start acquisition. Confirm real MOT messages from `duo-s-01` and `iphone6s-01` reach that subscriber. The iPhone should produce roughly one new MOT sequence per second across tabs. Verify ENV and HEALTH. Enable location publication explicitly to test POS.
 3. Disconnect the phone's Wi-Fi while staying on the Monitor tab. Verify motion continues and pending/expired counters behave as configured. Reconnect and confirm fresh eligible records are delivered with their original measurement times. Verify that the subscriber sees an offline status on **Disconnect** and receives current retained metadata on reconnect.
 4. Compare an invalid MOT record from an acquisition interruption with a valid quiet window. The invalid record should have null motion measurements and a quality reason.
+
+## Background monitoring experiment
+
+On the iPhone 6s with iOS 15.5, choose **Continuous** under Location and enable **Allow background monitoring**. Start acquisition while the app is visible and grant When In Use location access. The existing location indicator applies during background use. The option starts off, and switching away from Continuous clears it. MQTT location publication remains a separate opt-in.
+
+An eligible session keeps its MQTT connection policy, sequence, and detector state when the screen locks or another app opens. Sensor gaps still invalidate affected windows and reset detection persistence. Background HEALTH includes application state, location policy and pause state, and the age of the latest reported motion sample. Only measurements the app processed appear in telemetry. iOS may interrupt processing or suspend the app.
+
+Run the reference subscriber on a separate device with its clock synchronized to the phone. From the repository root, capture its output with `python -u common/mqtt_subscriber.py BROKER --tls > iphone-background.jsonl`. Use the TCP or TLS options for your broker. Each line has an observer-side UTC `observed_at` timestamp and the original payload.
+
+| Run | Duration | Configuration |
+|---|---:|---|
+| Foreground baseline | 10 min | Continuous, screen on |
+| Locked | 10 min | Background monitoring on |
+| Locked stationary | 60 min | Background monitoring on |
+| Another app visible | 10 min | Background monitoring on |
+| Locked negative control | 10 min | Continuous, background monitoring off |
+
+Start a fresh acquisition session for each run. Record the build number, start and end times on the observer's clock, and the starting and ending battery readings. Disable **Keep screen awake** for locked runs. Introduce one deliberate tap at a recorded time during each run with active monitoring, then check for an impact near that time. Confirm that stopping the app or revoking permission releases background location and that the negative control stops acquisition.
+
+Deduplicate MOT by node, session, and sequence. For the one-hour locked run, divide the number of unique valid MOT windows measured during the run by 3,600. Report arrival intervals, sequence gaps, p95 of `observed_at - measured_at`, the maximum sample and processing gaps from HEALTH, impact detection, and battery consumed. Report messages measured while locked and received after unlocking separately. The preliminary targets are at least 99% valid coverage, no sample gap over 100 ms, p95 delivery latency at most two seconds, and impact detection without intervention. Compare the IPA size in Actions with the last successful B.5.3 build.

@@ -74,6 +74,23 @@ struct TelemetrySession {
     let deployment: String
 }
 
+struct MonitoringContext: Equatable {
+    enum ApplicationState: String {
+        case active, inactive, background
+    }
+
+    var applicationState: ApplicationState = .active
+    var backgroundMonitoringEnabled = false
+    var backgroundLocationEnabled = false
+    var locationUpdatesPaused = false
+
+    var canRunInBackground: Bool {
+        backgroundMonitoringEnabled && backgroundLocationEnabled && !locationUpdatesPaused
+    }
+
+    var canRun: Bool { applicationState != .background || canRunInBackground }
+}
+
 enum TelemetryJSON {
     static func nullable<T>(_ value: T?) -> Any {
         if let value { return value }

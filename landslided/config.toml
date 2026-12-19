@@ -2,6 +2,20 @@
 node_id = "duo-s-01"
 log_level = "INFO"
 
+# Deployed telemetry support. Set a supported measurement to false if it is absent.
+[capabilities]
+accelerometer = true
+gyroscope = false
+device_motion = false
+magnetometer = false
+pressure = false
+location = false
+air_temperature = true
+relative_humidity = true
+surface_wetness = true
+soil_moisture = true
+battery = false
+
 [serial]
 device = "/dev/ttyS1"
 baudrate = 115200

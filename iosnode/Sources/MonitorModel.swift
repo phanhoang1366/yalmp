@@ -33,12 +33,18 @@ struct AcquisitionSettings: Codable, Equatable {
     var keepScreenAwake = false
     private var collectLocation: Bool? = nil // Decodes the previous location toggle.
     private var locationPolicy: LocationMode? = nil
+    private var backgroundMonitoringPreference: Bool? = nil
     var locationMode: LocationMode {
         get { locationPolicy ?? (collectLocation == false ? .disabled : .balanced) }
         set {
             locationPolicy = newValue
             collectLocation = nil
+            if newValue != .continuous { backgroundMonitoringPreference = nil }
         }
+    }
+    var allowBackgroundMonitoring: Bool {
+        get { locationMode == .continuous && backgroundMonitoringPreference == true }
+        set { backgroundMonitoringPreference = locationMode == .continuous && newValue }
     }
     var locationFreshnessSeconds = 30
     var motionRules = MotionRules()
@@ -76,10 +82,13 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
             if session != nil, restart {
                 stop(message: "Settings changed")
                 start()
-            } else if session != nil, oldValue.locationMode != settings.locationMode {
+            } else if session != nil, oldValue.locationMode != settings.locationMode
+                        || oldValue.allowBackgroundMonitoring != settings.allowBackgroundMonitoring {
                 resetLocation()
                 updateLocationAuthorization(requestPermission: true)
+                stopIfBackgroundLocationUnavailable()
             }
+            updateMonitoringContext()
             updateIdleTimer()
         }
     }
@@ -90,6 +99,7 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
     @Published private(set) var locationAuthorization = "Unknown"
     @Published private(set) var locationRequestInFlight = false
     @Published private(set) var battery: BatteryReading?
+    @Published private(set) var monitoring = MonitoringContext()
     @Published private(set) var log: [DiagnosticEntry] = []
     @Published var mqttSettings: MQTTSettings {
         didSet {
@@ -111,20 +121,25 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
     private let defaults: UserDefaults
     private let motionSensors = MotionSensors()
     private lazy var mqtt = MQTTPublisher { [weak self] diagnostics in
-        DispatchQueue.main.async { self?.mqttDiagnostics = diagnostics }
+        DispatchQueue.main.async {
+            guard let self, self.lifecycleState != .background else { return }
+            self.mqttDiagnostics = diagnostics
+        }
     }
     private var locationManager = CLLocationManager()
     private var locationTimer: Task<Void, Never>?
     private var locationRunning = false
+    private var locationUpdatesPaused = false
     private var retryingLocation = false
     private var nextRegularFixAt: TimeInterval?
     private var latestFix: CLLocation?
     private var latestPositionTimestamp: Date?
     private var lastSensorReport: TimeInterval = -.infinity
     private var lastBatteryPoll: TimeInterval?
+    private var latestBattery: BatteryReading?
     private var previousIdleTimer: Bool?
     private var previousBatteryMonitoring: Bool?
-    private var sceneIsActive = true
+    private var lifecycleState: MonitoringContext.ApplicationState = .active
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -203,26 +218,70 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
             self.previousBatteryMonitoring = nil
         }
         battery = nil
+        latestBattery = nil
+        updateMonitoringContext()
         updateIdleTimer()
         appendLog(message)
     }
 
     func sceneChanged(to phase: ScenePhase) {
-        sceneIsActive = phase == .active
-        if phase == .background {
-            stop(message: "Acquisition stopped in background")
-            mqtt.setForeground(false)
+        let previous = lifecycleState
+        switch phase {
+        case .active: lifecycleState = .active
+        case .inactive: lifecycleState = .inactive
+        case .background: lifecycleState = .background
+        @unknown default: lifecycleState = .inactive
         }
-        if sceneIsActive {
-            mqtt.setForeground(true)
+        if previous != lifecycleState { appendLog("Application · \(lifecycleState.rawValue)") }
+        updateMonitoringContext()
+        motionSensors.setDashboardVisible(lifecycleState != .background)
+        if lifecycleState == .background, !monitoring.canRunInBackground {
+            stop(message: "Acquisition stopped in background")
+        }
+        if lifecycleState == .active {
+            battery = latestBattery
             updateLocationAuthorization()
         }
         updateIdleTimer()
     }
 
+    private func updateMonitoringContext() {
+        let current = MonitoringContext(
+            applicationState: lifecycleState,
+            backgroundMonitoringEnabled: settings.allowBackgroundMonitoring,
+            backgroundLocationEnabled: session != nil && locationRunning
+                && locationManager.allowsBackgroundLocationUpdates,
+            locationUpdatesPaused: locationUpdatesPaused
+        )
+        guard monitoring != current else { return }
+        monitoring = current
+        mqtt.updateMonitoring(current)
+    }
+
+    private func stopIfBackgroundLocationUnavailable() {
+        if lifecycleState == .background, !monitoring.canRunInBackground {
+            stop(message: "Acquisition stopped · background location unavailable")
+        }
+    }
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         guard manager === locationManager else { return }
         updateLocationAuthorization()
+    }
+
+    func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+        guard manager === locationManager, locationRunning, settings.locationMode == .continuous else { return }
+        locationUpdatesPaused = true
+        setLocationStatus("Location updates paused")
+        updateMonitoringContext()
+        stopIfBackgroundLocationUnavailable()
+    }
+
+    func locationManagerDidResumeLocationUpdates(_ manager: CLLocationManager) {
+        guard manager === locationManager, locationRunning, settings.locationMode == .continuous else { return }
+        locationUpdatesPaused = false
+        setLocationStatus("Waiting for a fresh fix")
+        updateMonitoringContext()
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -239,6 +298,10 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
                 && (latestFix.map { candidate.timestamp >= $0.timestamp } ?? true)
         })
         if let fix {
+            if locationUpdatesPaused {
+                locationUpdatesPaused = false
+                updateMonitoringContext()
+            }
             latestFix = fix
             if let id = session, latestPositionTimestamp.map({ fix.timestamp > $0 }) ?? true {
                 latestPositionTimestamp = fix.timestamp
@@ -267,6 +330,7 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
             resetLocation()
             setLocationStatus("Location access unavailable")
             updateLocationAuthorization(startIfAuthorized: false)
+            stopIfBackgroundLocationUnavailable()
         } else if settings.locationMode == .continuous {
             setLocationStatus((error as? CLError)?.code == .locationUnknown
                               ? "Waiting for a fix" : error.localizedDescription)
@@ -293,16 +357,29 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
             let accuracy = locationManager.accuracyAuthorization == .fullAccuracy ? "precise" : "approximate"
             locationAuthorization = "Authorized (\(accuracy))"
             if session != nil, mode != .disabled {
-                guard startIfAuthorized, !locationRunning else { return }
+                guard startIfAuthorized, lifecycleState != .background else { return }
+                if locationRunning {
+                    if lifecycleState == .active, locationUpdatesPaused {
+                        locationManager.startUpdatingLocation()
+                    }
+                    return
+                }
                 locationRunning = true
                 locationManager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
                 locationManager.delegate = self
                 if mode == .continuous {
+                    if settings.allowBackgroundMonitoring {
+                        locationManager.allowsBackgroundLocationUpdates = true
+                        locationManager.pausesLocationUpdatesAutomatically = false
+                        locationManager.showsBackgroundLocationIndicator = true
+                        locationManager.distanceFilter = kCLDistanceFilterNone
+                    }
                     setLocationStatus("Waiting for a fix")
                     locationManager.startUpdatingLocation()
                 } else {
                     requestLocation(retry: false)
                 }
+                updateMonitoringContext()
                 return
             }
         case .notDetermined:
@@ -318,7 +395,10 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
         @unknown default:
             locationAuthorization = "Unknown"
         }
-        if locationRunning { resetLocation() }
+        if locationRunning {
+            resetLocation()
+            stopIfBackgroundLocationUnavailable()
+        }
         if session != nil {
             setLocationStatus(mode == .disabled ? "Disabled in Settings" : locationAuthorization)
         }
@@ -365,15 +445,50 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
         locationTimer = nil
         locationManager.delegate = nil
         locationManager.stopUpdatingLocation()
+        if locationManager.allowsBackgroundLocationUpdates {
+            locationManager.allowsBackgroundLocationUpdates = false
+            locationManager.pausesLocationUpdatesAutomatically = true
+            locationManager.showsBackgroundLocationIndicator = false
+        }
         locationManager = CLLocationManager()
         locationRunning = false
+        locationUpdatesPaused = false
         locationRequestInFlight = false
         nextRegularFixAt = nil
         latestFix = nil
         location = nil
+        updateMonitoringContext()
     }
 
     private func receive(_ snapshot: SensorSnapshot) {
+        if lifecycleState != .background { refreshDashboard(snapshot) }
+        updateBattery()
+        let now = ProcessInfo.processInfo.systemUptime
+        if let id = session, lifecycleState == .background || now - lastSensorReport >= 1 {
+            lastSensorReport = now
+            let motion = settings.processing == .raw ? snapshot.accelerometer : snapshot.fusion
+            var capabilities = snapshot.capabilities
+            capabilities["location"] = CLLocationManager.significantLocationChangeMonitoringAvailable()
+                || locationManager.authorizationStatus == .authorizedWhenInUse
+                || locationManager.authorizationStatus == .authorizedAlways
+            capabilities["battery"] = latestBattery?.percentage != nil
+            var health: [String: Any] = [
+                "effective_sample_rate_hz": TelemetryJSON.nullable(motion.rate),
+                "gyro_rate_hz": TelemetryJSON.nullable(snapshot.gyro.rate),
+                "estimated_missed_motion_samples": motion.missed,
+                "battery_pct": TelemetryJSON.nullable(latestBattery?.percentage)
+            ]
+            if mqttSettings.publishLocation, let latestFix {
+                health["last_location_age_s"] = max(0, -latestFix.timestamp.timeIntervalSinceNow)
+            }
+            mqtt.updateSensors(capabilities: capabilities, health: health,
+                               maximumSampleGap: motion.maximumSampleGap,
+                               maximumProcessingGap: snapshot.maximumProcessingGap,
+                               lastMotionTimestamp: motion.lastTimestamp, session: id)
+        }
+    }
+
+    private func refreshDashboard(_ snapshot: SensorSnapshot) {
         let updates = [
             ("Accelerometer", sensors.accelerometer.message, snapshot.accelerometer.message),
             ("Gyroscope", sensors.gyro.message, snapshot.gyro.message),
@@ -394,27 +509,6 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
         sensors = snapshot
         if let latestFix {
             location = LocationReading(fix: latestFix, age: max(0, -latestFix.timestamp.timeIntervalSinceNow))
-        }
-        updateBattery()
-        let now = ProcessInfo.processInfo.systemUptime
-        if let id = session, now - lastSensorReport >= 1 {
-            lastSensorReport = now
-            let motion = settings.processing == .raw ? snapshot.accelerometer : snapshot.fusion
-            var capabilities = snapshot.capabilities
-            capabilities["location"] = CLLocationManager.significantLocationChangeMonitoringAvailable()
-                || locationManager.authorizationStatus == .authorizedWhenInUse
-                || locationManager.authorizationStatus == .authorizedAlways
-            capabilities["battery"] = battery?.percentage != nil
-            var health: [String: Any] = [
-                "effective_sample_rate_hz": TelemetryJSON.nullable(motion.rate),
-                "gyro_rate_hz": TelemetryJSON.nullable(snapshot.gyro.rate),
-                "estimated_missed_motion_samples": motion.missed,
-                "battery_pct": TelemetryJSON.nullable(battery?.percentage)
-            ]
-            if mqttSettings.publishLocation, let age = location?.age { health["last_location_age_s"] = age }
-            mqtt.updateSensors(capabilities: capabilities, health: health,
-                               maximumSampleGap: motion.maximumSampleGap,
-                               maximumProcessingGap: snapshot.maximumProcessingGap, session: id)
         }
     }
 
@@ -437,14 +531,15 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
         case .unknown: fallthrough
         @unknown default: state = "Unavailable"
         }
-        battery = BatteryReading(
+        latestBattery = BatteryReading(
             percentage: device.batteryLevel >= 0 ? Double(device.batteryLevel) * 100 : nil,
             state: state
         )
+        if lifecycleState != .background { battery = latestBattery }
     }
 
     private func updateIdleTimer() {
-        if sceneIsActive, session != nil, settings.keepScreenAwake {
+        if lifecycleState == .active, session != nil, settings.keepScreenAwake {
             if previousIdleTimer == nil {
                 previousIdleTimer = UIApplication.shared.isIdleTimerDisabled
                 UIApplication.shared.isIdleTimerDisabled = true

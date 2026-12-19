@@ -122,7 +122,16 @@ struct DashboardView: View {
                 row("Valid / invalid windows", "\(mqtt.validWindows) / \(mqtt.invalidWindows)")
                 row("Maximum sample gap", number(mqtt.maximumSampleGap * 1000, "%.1f ms"))
                 row("Maximum processing gap", number(mqtt.maximumProcessingGap * 1000, "%.1f ms"))
+                row("Latest motion sample age", number(mqtt.lastMotionAgeMilliseconds, "%.0f ms"))
                 row("Battery", number(model.battery?.percentage, "%.0f%%"))
+            }
+
+            Section("Monitoring") {
+                let context = model.monitoring
+                row("Application state", context.applicationState.rawValue.capitalized)
+                row("Background monitoring", context.backgroundMonitoringEnabled ? "Enabled" : "Off")
+                row("Background location", context.backgroundLocationEnabled ? "Enabled" : "Off")
+                row("Location updates paused", context.locationUpdatesPaused ? "Yes" : "No")
             }
 
             Section("Recent Logs") {
@@ -195,6 +204,14 @@ struct DashboardView: View {
                     row("Mark stale after", "\(model.settings.locationFreshnessSeconds) s")
                 }
                 .disabled(model.settings.locationMode == .disabled)
+            }
+
+            if model.settings.locationMode == .continuous {
+                Section {
+                    Toggle("Allow background monitoring", isOn: $model.settings.allowBackgroundMonitoring)
+                } footer: {
+                    Text("Experimental monitoring while locked or using another app increases battery use. GPS publication is controlled separately in MQTT settings.")
+                }
             }
 
             Section("Display") {

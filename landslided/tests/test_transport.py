@@ -1,13 +1,37 @@
 import json
 import unittest
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from landslided.config import MqttConfig, SerialConfig
+from landslided.config import MqttConfig, SerialConfig, load_config
 from landslided.mqtt_client import MqttPublisher
 from landslided.serial_rx import SerialReceiver
 
 
 class TransportTests(unittest.TestCase):
+    def test_capability_defaults_and_toml_overrides(self):
+        path = Path("config.toml")
+        with patch.object(Path, "open", return_value=BytesIO(b"")):
+            defaults = load_config(path).capabilities
+        self.assertTrue(defaults.relative_humidity)
+        self.assertFalse(defaults.location)
+        with patch.object(Path, "open", return_value=BytesIO(b"[capabilities]\nrelative_humidity = false\n")):
+            config = load_config(path)
+        with patch("paho.mqtt.client.Client") as create_client:
+            client = create_client.return_value
+            publisher = MqttPublisher(config.mqtt, "node", "session", config.capabilities)
+            client.publish.return_value = Mock(rc=0)
+            client.on_connect(client, None, None, Mock(is_failure=False), None)
+            publisher.announce()
+            meta = json.loads(client.publish.call_args_list[0].args[1])
+            self.assertFalse(meta["capabilities"]["relative_humidity"])
+            self.assertTrue(meta["capabilities"]["air_temperature"])
+        for value in ("location = true", "relative_humidity = 1"):
+            with patch.object(Path, "open", return_value=BytesIO(f"[capabilities]\n{value}\n".encode())):
+                with self.assertRaisesRegex(ValueError, "capabilities"):
+                    load_config(path)
+
     def test_qos_zero_discards_old_pending_receipts_on_reconnect(self):
         from paho.mqtt import client as mqtt
 
@@ -35,7 +59,7 @@ class TransportTests(unittest.TestCase):
             client = create_client.return_value
             client.publish.return_value = pending
             client.loop_start.return_value = mqtt.MQTT_ERR_SUCCESS
-            publisher = MqttPublisher(MqttConfig(max_pending=1), "node", "gateway-session")
+            publisher = MqttPublisher(MqttConfig(max_pending=1), "duo-s-01", "a" * 32)
             publisher.start()
             will_topic, will_body = client.will_set.call_args.args
             self.assertTrue(will_topic.endswith("/status"))
@@ -46,6 +70,11 @@ class TransportTests(unittest.TestCase):
             publisher.announce()
             publisher.announce()
             self.assertEqual(client.publish.call_count, 1)
+            fixture = Path(__file__).resolve().parents[2] / "common/fixtures/mqtt/gateway_metadata.json"
+            first_meta = client.publish.call_args
+            self.assertEqual(first_meta.args[0], "slopewatch/v1/nodes/duo-s-01/meta")
+            self.assertEqual(json.loads(first_meta.args[1]), json.loads(fixture.read_text(encoding="utf-8")))
+            self.assertTrue(first_meta.kwargs["retain"])
             pending.is_published.return_value = True
             publisher.announce()
             self.assertEqual([call.args[0].split("/")[-1] for call in client.publish.call_args_list], ["meta", "status"])
@@ -55,6 +84,7 @@ class TransportTests(unittest.TestCase):
             client.on_connect(client, None, None, Mock(is_failure=False), None)
             publisher.announce()
             self.assertEqual(client.publish.call_count, 4)
+            self.assertEqual(client.publish.call_args_list[2], first_meta)
             publisher.close()
             self.assertFalse(json.loads(client.publish.call_args.args[1])["online"])
             client.loop_stop.assert_called_once()

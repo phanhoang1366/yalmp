@@ -14,6 +14,21 @@ class GatewayConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class CapabilitiesConfig:
+    accelerometer: bool = True
+    gyroscope: bool = False
+    device_motion: bool = False
+    magnetometer: bool = False
+    pressure: bool = False
+    location: bool = False
+    air_temperature: bool = True
+    relative_humidity: bool = True
+    surface_wetness: bool = True
+    soil_moisture: bool = True
+    battery: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class SerialConfig:
     device: str = "/dev/ttyS1"
     baudrate: int = 115200
@@ -80,6 +95,7 @@ class Config:
     health: HealthConfig
     storage: StorageConfig = field(default_factory=StorageConfig)
     delivery: DeliveryConfig = field(default_factory=DeliveryConfig)
+    capabilities: CapabilitiesConfig = field(default_factory=CapabilitiesConfig)
 
 
 def section(document: dict, name: str, cls):
@@ -99,14 +115,18 @@ def section(document: dict, name: str, cls):
 def load_config(path: Path) -> Config:
     with path.open("rb") as handle:
         document = tomllib.load(handle)
-    if document.keys() - {"gateway", "serial", "mqtt", "health", "storage", "delivery"}:
+    if document.keys() - {"gateway", "serial", "mqtt", "health", "storage", "delivery", "capabilities"}:
         raise ValueError("unknown top-level configuration section")
 
     config = Config(
         section(document, "gateway", GatewayConfig), section(document, "serial", SerialConfig),
         section(document, "mqtt", MqttConfig), section(document, "health", HealthConfig),
         section(document, "storage", StorageConfig), section(document, "delivery", DeliveryConfig),
+        section(document, "capabilities", CapabilitiesConfig),
     )
+    for item in fields(CapabilitiesConfig):
+        if not item.default and getattr(config.capabilities, item.name):
+            raise ValueError(f"capabilities.{item.name} has no gateway telemetry pipeline")
     gateway, serial, mqtt, health = config.gateway, config.serial, config.mqtt, config.health
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", gateway.node_id):
         raise ValueError("gateway.node_id must contain 1–64 letters, digits, dots, underscores or dashes")

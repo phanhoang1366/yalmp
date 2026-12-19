@@ -54,7 +54,7 @@ def run(config: Config, stop: Event) -> None:
     node = config.gateway.node_id
     gateway_session_id = uuid4().hex
     serial = SerialReceiver(config.serial)
-    publisher = MqttPublisher(config.mqtt, node, gateway_session_id)
+    publisher = MqttPublisher(config.mqtt, node, gateway_session_id, config.capabilities)
     delivery = None
     if config.storage.enabled:
         from .delivery import DeliveryWorker
