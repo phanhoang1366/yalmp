@@ -102,8 +102,13 @@ final class MotionSensors {
             self.lastPressureArrival = nil
             self.motionInterrupted = false
             self.startAccelerometer(session: session, hz: motionHz, process: mode == .raw)
-            self.startGyroscope(session: session, hz: gyroHz)
-            self.startFusion(session: session, hz: motionHz, process: mode == .fusion)
+            if mode == .fusion {
+                self.startGyroscope(session: session, hz: gyroHz)
+                self.startFusion(session: session, hz: motionHz)
+            } else {
+                self.snapshot.gyro.message = "Off in raw mode"
+                self.snapshot.fusion.message = "Off in raw mode"
+            }
             self.startPressure(session: session)
 
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
@@ -180,7 +185,7 @@ final class MotionSensors {
         }
     }
 
-    private func startFusion(session: UUID, hz: Int, process: Bool) {
+    private func startFusion(session: UUID, hz: Int) {
         snapshot.fusion.message = manager.isDeviceMotionAvailable ? "Waiting for samples" : "Unavailable"
         guard manager.isDeviceMotionAvailable else { return }
         manager.deviceMotionUpdateInterval = 1 / Double(hz)
@@ -190,7 +195,7 @@ final class MotionSensors {
                 self.snapshot.fusion.fail(error)
                 self.snapshot.gravity = nil
                 self.snapshot.userAcceleration = nil
-                if process { self.interruptMotion() }
+                self.interruptMotion()
                 return
             }
             guard let data else { return }
@@ -200,14 +205,12 @@ final class MotionSensors {
             self.snapshot.fusion.sample(timestamp: data.timestamp, expectedHz: hz, arrival: arrival)
             self.snapshot.gravity = gravity.isFinite ? gravity : nil
             self.snapshot.userAcceleration = acceleration.isFinite ? acceleration : nil
-            if process {
-                self.lastMotionArrival = arrival
-                self.motionInterrupted = false
-                if let window = self.processor.ingest(
-                    timestamp: data.timestamp, gravity: gravity, userAcceleration: acceleration
-                ) {
-                    self.snapshot.motion = window
-                }
+            self.lastMotionArrival = arrival
+            self.motionInterrupted = false
+            if let window = self.processor.ingest(
+                timestamp: data.timestamp, gravity: gravity, userAcceleration: acceleration
+            ) {
+                self.snapshot.motion = window
             }
         }
     }

@@ -62,17 +62,20 @@ struct DashboardView: View {
             }
 
             Section("Location") {
+                row("Status", model.locationStatus)
                 if let reading = model.location {
                     let fix = reading.fix
                     let fresh = reading.age <= Double(model.settings.locationFreshnessSeconds)
-                    row("Status", fresh ? model.locationStatus : "Stale fix")
                     row("Latitude", number(fix.coordinate.latitude, "%.6f°"))
                     row("Longitude", number(fix.coordinate.longitude, "%.6f°"))
                     row("Altitude", number(fix.verticalAccuracy >= 0 ? fix.altitude : nil, "%.1f m"))
                     row("Horizontal accuracy", number(fix.horizontalAccuracy, "±%.1f m"))
-                    row("Fix age", number(reading.age, "%.1f s"))
-                } else {
-                    row("Status", model.locationStatus)
+                    row("Fix age", number(reading.age, "%.1f s") + (fresh ? "" : " · stale"))
+                }
+                if model.session != nil, model.settings.locationMode != .disabled,
+                   model.settings.locationMode != .continuous {
+                    Button("Refresh location") { model.refreshLocation() }
+                        .disabled(model.locationRequestInFlight)
                 }
             }
         }
@@ -128,6 +131,7 @@ struct DashboardView: View {
                     Text("50 Hz").tag(50)
                     Text("100 Hz").tag(100)
                 }
+                .disabled(model.settings.processing == .raw)
                 Picker("Processing", selection: $model.settings.processing) {
                     ForEach(ProcessingMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -163,11 +167,13 @@ struct DashboardView: View {
             }
 
             Section("Location") {
-                Toggle("Collect location", isOn: $model.settings.collectLocation)
+                Picker("Location acquisition", selection: $model.settings.locationMode) {
+                    ForEach(LocationMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
                 Stepper(value: $model.settings.locationFreshnessSeconds, in: 5...120, step: 5) {
                     row("Mark stale after", "\(model.settings.locationFreshnessSeconds) s")
                 }
-                .disabled(!model.settings.collectLocation)
+                .disabled(model.settings.locationMode == .disabled)
             }
 
             Section("Display") {
