@@ -4,7 +4,7 @@ import SwiftUI
 struct SlopeWatchApp: App {
     var body: some Scene {
         WindowGroup {
-            LaunchView()
+            DashboardView()
         }
     }
 }

@@ -22,6 +22,8 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: SlopeWatch
+        INFOPLIST_KEY_NSMotionUsageDescription: SlopeWatch uses motion and pressure sensors to monitor local conditions.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: SlopeWatch displays the location and accuracy of measurements during acquisition.
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
 
@@ -29,7 +31,7 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - Tests
+      - Tests/LaunchTests.swift
     dependencies:
       - target: SlopeWatch
     settings:
@@ -38,13 +40,26 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: SlopeWatch
 
+  SlopeWatchMotionTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Sources/MotionProcessor.swift
+      - Tests/MotionProcessorTests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SLOPEWATCH_BUNDLE_ID).motiontests
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   SlopeWatch:
     build:
       targets:
         SlopeWatch: all
         SlopeWatchLaunchTests: [test]
+        SlopeWatchMotionTests: [test]
     test:
       config: Debug
       targets:
         - SlopeWatchLaunchTests
+        - SlopeWatchMotionTests
