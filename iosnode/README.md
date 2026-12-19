@@ -6,7 +6,7 @@ SlopeWatch is a foreground sensor monitor for iPhone. The project targets iOS 15
 
 Commit and push the iOS source and workflow to GitHub. Changes under `iosnode/` trigger **Build SlopeWatch iOS** on pushes and pull requests. To trigger it manually, use **Actions → Build SlopeWatch iOS → Run workflow** once the workflow is on the default branch.
 
-The workflow selects Xcode 16.4 on `macos-15`, runs the launch and motion tests on the iOS 18.5 iPhone SE simulator, and verifies that the packaged iPhone app is arm64 with a minimum OS of 15.0. Download **SlopeWatch-iOS-unsigned** from the successful run and extract `SlopeWatch.ipa`. Failed jobs upload logs and any available simulator test results. **Diagnostics** shows the app version and the GitHub Actions run number as its build identifier.
+The workflow selects Xcode 16.4 on `macos-15`, resolves Swift packages, validates the shared MQTT fixtures, and runs the simulator tests with a loopback Mosquitto broker. It verifies that the packaged iPhone app is arm64 with a minimum OS of 15.0 and reports the IPA size in the Actions summary. Download **SlopeWatch-iOS-unsigned** from the successful run and extract `SlopeWatch.ipa`. Failed jobs upload logs and available simulator results. **Diagnostics** shows the app version and the GitHub Actions run number as its build identifier.
 
 The bundle ID defaults to `org.slopewatch.iosnode`. Set `SLOPEWATCH_BUNDLE_ID` in `project.yml` or override that build setting in Xcode.
 
@@ -19,6 +19,16 @@ The bundle ID defaults to `org.slopewatch.iosnode`. Set `SLOPEWATCH_BUNDLE_ID` i
 - Start opens a fresh acquisition session, as do changes to motion or deployment settings while sampling. Changing location settings takes effect independently. Stop or backgrounding ends the session and cancels location activity. The screen can be kept awake during active acquisition. Monitor values refresh at about 5 Hz.
 - Synthetic tests compare raw motion at 50, 100 and 200 Hz with a 0.002 g cross-rate RMS tolerance. They also cover irregular sampling, impact, tilt, coverage and invalid-window recovery.
 
+## MQTT
+
+In **Settings → MQTT**, enable publication, enter the broker, select TCP or TLS, and tap **Connect**. TLS uses the device trust store. Use distinct client and node IDs for every device. The phone node defaults to `iphone6s-01`. Broker credentials are saved to Keychain when you connect. **Publish location** is off by default and takes effect independently of the phone's location acquisition setting. Turning it off discards queued position messages.
+
+The app uses the TCP product of CocoaMQTT 2.4.2 over MQTT 3.1.1. CocoaMQTT's TCP product links MqttCocoaAsyncSocket. Its package also declares Starscream for a separate WebSocket product. The app links the TCP product only.
+
+One MOT record is created for each finalized window while publication is enabled. An interrupted window may finalize early with `valid: false`, null measurements and a quality reason. No windows are manufactured for suspended time. The app publishes pressure every five seconds when it has a fresh reading, position on newly accepted fixes when allowed, and health every ten seconds during acquisition while connected. These are the default intervals. The telemetry contract and fixture commands are in [the shared MQTT notes](../common/README.md).
+
+The app queues up to 128 records in RAM by default and expires records older than 60 seconds, measured against monotonic time. Retries preserve the original message, timestamp and sequence. QoS 1 acknowledgements and QoS 0 sends are counted independently. A successful QoS 0 send indicates submission to the socket. Health, retained status and retained metadata reflect current state when the broker reconnects. Suspension ends acquisition and clears pending MQTT telemetry. Returning to the foreground reconnects MQTT if it was connected or retrying before suspension. Start acquisition again to open a new sensor session.
+
 ## iPhone 6s validation checklist
 
 1. Install the workflow artifact on the iPhone 6s running iOS 15.5. Open all three tabs in light and dark appearance. Confirm the build number matches the Actions run.
@@ -28,3 +38,10 @@ The bundle ID defaults to `org.slopewatch.iosnode`. Set `SLOPEWATCH_BUNDLE_ID` i
 5. Confirm pressure in hPa and battery percentage. Plug the phone in and allow up to 30 seconds for the charging state to refresh.
 6. Test location outdoors in Balanced mode. Check the initial fix, horizontal accuracy, and increasing fix age. Tap **Refresh location**, then try Portable mode and verify a new request after 60 seconds. Confirm the motion session ID stays the same when changing location mode. Try Startup only, Continuous, and Disabled. Deny location access and verify motion continues. Repeat with Motion & Fitness access denied and check the pressure status.
 7. Stop acquisition and confirm live readings clear. Start again, send the app to the background, and reopen it. Confirm acquisition is stopped and the screen auto-lock preference only takes effect during active acquisition.
+
+## Two-node MQTT acceptance
+
+1. Start the existing Duo S gateway and run `python common/mqtt_subscriber.py BROKER --tls` from the repository root. For port 1883 on a plain TCP broker, omit `--tls`. For authenticated brokers pass `--username` and set `SLOPEWATCH_MQTT_PASSWORD` in the environment.
+2. Connect the iPhone to the same broker and start acquisition. Confirm real MOT messages from `duo-s-01` and `iphone6s-01` reach that subscriber. The iPhone should produce roughly one new MOT sequence per second across tabs. Verify ENV and HEALTH. Enable location publication explicitly to test POS.
+3. Disconnect the phone's Wi-Fi while staying on the Monitor tab. Verify motion continues and pending/expired counters behave as configured. Reconnect and confirm fresh eligible records are delivered with their original measurement times. Verify that the subscriber sees an offline status on **Disconnect** and receives current retained metadata on reconnect.
+4. Compare an invalid MOT record from an acquisition interruption with a valid quiet window. The invalid record should have null motion measurements and a quality reason.

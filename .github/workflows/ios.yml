@@ -5,10 +5,12 @@ on:
   push:
     paths:
       - iosnode/**
+      - common/**
       - .github/workflows/ios.yml
   pull_request:
     paths:
       - iosnode/**
+      - common/**
       - .github/workflows/ios.yml
 
 permissions:
@@ -46,20 +48,47 @@ jobs:
             xcrun simctl list devices available
           } 2>&1 | tee build/logs/toolchain.log
 
-      - name: Install XcodeGen
+      - name: Install XcodeGen and Mosquitto
         run: |
-          brew install xcodegen 2>&1 | tee build/logs/xcodegen-install.log
+          brew install xcodegen mosquitto 2>&1 | tee build/logs/tools-install.log
           xcodegen --version
 
       - name: Generate project
         run: xcodegen generate 2>&1 | tee build/logs/xcodegen.log
 
-      - name: Run simulator launch and motion tests
+      - name: Resolve Swift packages
         run: |
+          xcodebuild -project SlopeWatch.xcodeproj -scheme SlopeWatch \
+            -clonedSourcePackagesDirPath build/packages \
+            -resolvePackageDependencies 2>&1 | tee build/logs/packages.log
+
+      - name: Verify shared MQTT fixtures
+        run: python3 ../common/mqtt_subscriber.py --fixtures 2>&1 | tee build/logs/mqtt-fixtures.log
+
+      - name: Run simulator launch, motion and telemetry tests
+        run: |
+          printf 'listener 18883 127.0.0.1\nallow_anonymous true\n' > build/mosquitto-test.conf
+          "$(brew --prefix mosquitto)/sbin/mosquitto" -c build/mosquitto-test.conf > build/logs/mosquitto.log 2>&1 &
+          broker_pid=$!
+          trap 'kill "$broker_pid" 2>/dev/null || true' EXIT
+          python3 - <<'PY'
+          import socket
+          import time
+          for _ in range(50):
+              try:
+                  with socket.create_connection(("127.0.0.1", 18883), timeout=0.2):
+                      break
+              except OSError:
+                  time.sleep(0.1)
+          else:
+              raise SystemExit("Local MQTT test broker did not start")
+          PY
+          export TEST_RUNNER_SLOPEWATCH_TEST_MQTT_PORT=18883
           xcodebuild -project SlopeWatch.xcodeproj \
             -scheme SlopeWatch \
             -destination 'platform=iOS Simulator,name=iPhone SE (3rd generation),OS=18.5' \
             -derivedDataPath build/simulator \
+            -clonedSourcePackagesDirPath build/packages \
             -resultBundlePath build/LaunchTests.xcresult \
             -parallel-testing-enabled NO \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" test 2>&1 | tee build/logs/simulator.log
@@ -72,6 +101,7 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/device \
+            -clonedSourcePackagesDirPath build/packages \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build 2>&1 | tee build/logs/device.log
 
@@ -83,10 +113,12 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = "$GITHUB_RUN_NUMBER"
           /usr/libexec/PlistBuddy -c 'Print :NSMotionUsageDescription' "$app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :NSLocationWhenInUseUsageDescription' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$app/Info.plist"
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/SlopeWatch.app
           (cd build/package && zip -qr ../SlopeWatch.ipa Payload)
           unzip -t build/SlopeWatch.ipa
+          printf 'SlopeWatch.ipa size: %s bytes\n' "$(wc -c < build/SlopeWatch.ipa)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4

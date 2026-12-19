@@ -1,0 +1,24 @@
+{
+  "data": {
+    "flags": 4,
+    "i2c_fault": false,
+    "impact": false,
+    "impact_events": 2,
+    "overrun": false,
+    "peak_g": 0.044,
+    "pitch_deg": -3.2,
+    "rms_g": 0.011,
+    "roll_deg": 1.5,
+    "valid": true,
+    "vibration_active": false,
+    "vibration_events": 1
+  },
+  "gateway_session_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "mcu_uptime_ms": 124000,
+  "message_type": "MOT",
+  "node_id": "duo-s-01",
+  "received_at": "2026-12-19T12:34:56.000Z",
+  "schema_version": 1,
+  "sequence": 10,
+  "session_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

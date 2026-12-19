@@ -42,6 +42,9 @@ struct MotionWindow {
     let measurements: Measurements?
     let issue: Issue?
     let vibrating: Bool?
+    var sampleCount = 0
+    var expectedSamples = 0
+    var maximumSampleGap: TimeInterval = 0
 }
 
 struct MotionRules: Codable, Equatable {
@@ -58,6 +61,7 @@ struct MotionRules: Codable, Equatable {
 
 struct MotionProcessor {
     private let rules: MotionRules
+    private let requestedHz: Int
     private let minimumSamples: Int
     private var windowStart: TimeInterval?
     private var previousTimestamp: TimeInterval?
@@ -67,12 +71,14 @@ struct MotionProcessor {
     private var peak = 0.0
     private var energy = 0.0
     private var duration = 0.0
+    private var maximumSampleGap = 0.0
     private var aboveThreshold = 0
     private var belowThreshold = 0
     private var vibrating: Bool?
 
     init(requestedHz: Int, rules: MotionRules = MotionRules()) {
         self.rules = rules
+        self.requestedHz = requestedHz
         minimumSamples = Int(ceil(Double(requestedHz) * Double(rules.minimumCoveragePercent) / 100))
     }
 
@@ -84,8 +90,11 @@ struct MotionProcessor {
         ingest(timestamp: timestamp, acceleration: gravity, motion: userAcceleration)
     }
 
-    mutating func interrupt() -> MotionWindow {
-        invalidate(.interrupted)
+    mutating func interrupt(at timestamp: TimeInterval? = nil) -> MotionWindow {
+        if let timestamp, let previousTimestamp {
+            maximumSampleGap = max(maximumSampleGap, timestamp - previousTimestamp)
+        }
+        return invalidate(.interrupted, at: timestamp)
     }
 
     private mutating func ingest(
@@ -104,7 +113,10 @@ struct MotionProcessor {
                 return invalidate(.timing)
             }
             if dt > rules.maximumGap + 1e-9 {
-                result = invalidate(.timing)
+                maximumSampleGap = max(maximumSampleGap, dt)
+                result = invalidate(.timing, at: timestamp)
+            } else {
+                maximumSampleGap = max(maximumSampleGap, dt)
             }
         }
 
@@ -130,6 +142,7 @@ struct MotionProcessor {
                 accumulate(seconds: max(0, min(timestamp, end) - previousTimestamp))
                 result = finish(end: end, gravity: gravityEstimate ?? gravity)
                 resetWindow(start: end)
+                maximumSampleGap = timestamp - previousTimestamp
                 accumulate(seconds: max(0, timestamp - end))
             } else {
                 accumulate(seconds: timestamp - previousTimestamp)
@@ -155,7 +168,7 @@ struct MotionProcessor {
         guard samples >= minimumSamples, duration > 0 else {
             aboveThreshold = 0
             belowThreshold = 0
-            return MotionWindow(endTimestamp: end, measurements: nil, issue: .coverage, vibrating: vibrating)
+            return window(end: end, measurements: nil, issue: .coverage)
         }
 
         let rms = sqrt(energy / duration)
@@ -175,16 +188,25 @@ struct MotionProcessor {
             pitch: hasOrientation ? atan2(-up.x, hypot(up.y, up.z)) * 180 / .pi : nil,
             impact: peak >= Double(rules.impactMillig) / 1000
         )
-        return MotionWindow(endTimestamp: end, measurements: measurements, issue: nil, vibrating: vibrating)
+        return window(end: end, measurements: measurements, issue: nil)
     }
 
-    private mutating func invalidate(_ issue: MotionWindow.Issue) -> MotionWindow {
+    private func window(
+        end: TimeInterval?, measurements: MotionWindow.Measurements?, issue: MotionWindow.Issue?
+    ) -> MotionWindow {
+        MotionWindow(endTimestamp: end, measurements: measurements, issue: issue, vibrating: vibrating,
+                     sampleCount: samples, expectedSamples: requestedHz, maximumSampleGap: maximumSampleGap)
+    }
+
+    private mutating func invalidate(_ issue: MotionWindow.Issue, at timestamp: TimeInterval? = nil) -> MotionWindow {
+        let end = windowStart.map { min($0 + 1, max(previousTimestamp ?? $0, timestamp ?? $0)) }
+        let result = window(end: end, measurements: nil, issue: issue)
         resetWindow(start: nil)
         previousTimestamp = nil
         gravityEstimate = nil
         aboveThreshold = 0
         belowThreshold = 0
-        return MotionWindow(endTimestamp: nil, measurements: nil, issue: issue, vibrating: vibrating)
+        return result
     }
 
     private mutating func resetWindow(start: TimeInterval?) {
@@ -193,5 +215,6 @@ struct MotionProcessor {
         peak = 0
         energy = 0
         duration = 0
+        maximumSampleGap = 0
     }
 }

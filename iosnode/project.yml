@@ -8,12 +8,20 @@ settings:
     SWIFT_VERSION: "5.0"
     SLOPEWATCH_BUNDLE_ID: org.slopewatch.iosnode
 
+packages:
+  CocoaMQTT:
+    url: https://github.com/emqx/CocoaMQTT.git
+    exactVersion: "2.4.2"
+
 targets:
   SlopeWatch:
     type: application
     platform: iOS
     sources:
       - Sources
+    dependencies:
+      - package: CocoaMQTT
+        product: CocoaMQTT
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SLOPEWATCH_BUNDLE_ID)
@@ -24,6 +32,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: SlopeWatch
         INFOPLIST_KEY_NSMotionUsageDescription: SlopeWatch uses motion and pressure sensors to monitor local conditions.
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: SlopeWatch displays the location and accuracy of measurements during acquisition.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: SlopeWatch can publish measurements to an MQTT broker on your local network.
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
 
@@ -45,7 +54,18 @@ targets:
     platform: iOS
     sources:
       - Sources/MotionProcessor.swift
+      - Sources/Telemetry.swift
+      - Sources/MQTTCredentials.swift
+      - Sources/MQTTPublisher.swift
       - Tests/MotionProcessorTests.swift
+      - Tests/TelemetryTests.swift
+      - Tests/MQTTConnectionTests.swift
+      - path: ../common/fixtures/mqtt
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: CocoaMQTT
+        product: CocoaMQTT
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SLOPEWATCH_BUNDLE_ID).motiontests

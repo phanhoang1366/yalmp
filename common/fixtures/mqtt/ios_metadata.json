@@ -1,0 +1,13 @@
+{
+  "capabilities": {
+    "accelerometer": true,
+    "battery": true,
+    "device_motion": true,
+    "gyroscope": true,
+    "location": true,
+    "pressure": true
+  },
+  "node_id": "iphone6s-01",
+  "schema_version": 1,
+  "source": "ios"
+}

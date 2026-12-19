@@ -107,6 +107,24 @@ struct DashboardView: View {
                 row("Location permission", model.locationAuthorization)
             }
 
+            Section("MQTT") {
+                let mqtt = model.mqttDiagnostics
+                row("Connection", mqtt.state)
+                row("Submitted", String(mqtt.submitted))
+                row("Acknowledged · QoS 1", String(mqtt.acknowledged))
+                row("Sent · QoS 0", String(mqtt.sentQoS0))
+                row("Pending", String(mqtt.pending))
+                row("Dropped", String(mqtt.dropped))
+                row("Expired", String(mqtt.expired))
+                row("Queue capacity drops", String(mqtt.capacityDrops))
+                row("Reconnects", String(mqtt.reconnects))
+                if let last = mqtt.lastPublication { row("Last telemetry sent", last.formatted()) }
+                row("Valid / invalid windows", "\(mqtt.validWindows) / \(mqtt.invalidWindows)")
+                row("Maximum sample gap", number(mqtt.maximumSampleGap * 1000, "%.1f ms"))
+                row("Maximum processing gap", number(mqtt.maximumProcessingGap * 1000, "%.1f ms"))
+                row("Battery", number(model.battery?.percentage, "%.0f%%"))
+            }
+
             Section("Recent Logs") {
                 ForEach(model.log.reversed()) { entry in
                     VStack(alignment: .leading, spacing: 4) {
@@ -122,6 +140,9 @@ struct DashboardView: View {
 
     private var settings: some View {
         Form {
+            Section {
+                NavigationLink("MQTT") { mqttSettings.navigationTitle("MQTT") }
+            }
             Section("Acquisition") {
                 Picker("Motion request", selection: $model.settings.motionHz) {
                     Text("50 Hz").tag(50)
@@ -178,6 +199,63 @@ struct DashboardView: View {
 
             Section("Display") {
                 Toggle("Keep screen awake while acquiring", isOn: $model.settings.keepScreenAwake)
+            }
+        }
+    }
+
+    private var mqttSettings: some View {
+        Form {
+            Section("Connection") {
+                Toggle("Publish telemetry", isOn: $model.mqttSettings.enabled)
+                TextField("Broker hostname", text: $model.mqttSettings.host)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Port", value: $model.mqttSettings.port, format: .number.grouping(.never))
+                    .keyboardType(.numberPad)
+                Toggle("Use TLS", isOn: $model.mqttSettings.tls)
+                TextField("Username", text: $model.mqttCredentials.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("Password", text: $model.mqttCredentials.password)
+                Button("Connect") { model.connectMQTT() }
+                    .disabled(!model.mqttSettings.enabled)
+                Button("Disconnect") { model.disconnectMQTT() }
+                    .disabled(!model.mqttDiagnostics.connectionRequested)
+                row("Status", model.mqttDiagnostics.state)
+                if let message = model.mqttSetupMessage { Text(message).foregroundStyle(.secondary) }
+            }
+            Section("Node identity") {
+                TextField("Client ID", text: $model.mqttSettings.clientID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Node ID", text: $model.mqttSettings.nodeID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Site ID (optional)", text: $model.mqttSettings.siteID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            Section("Publication") {
+                Picker("QoS", selection: $model.mqttSettings.qos) {
+                    Text("0").tag(0)
+                    Text("1").tag(1)
+                }
+                Stepper(value: $model.mqttSettings.environmentSeconds, in: 1...60) {
+                    row("Environment", "\(model.mqttSettings.environmentSeconds) s")
+                }
+                Stepper(value: $model.mqttSettings.healthSeconds, in: 1...60) {
+                    row("Health", "\(model.mqttSettings.healthSeconds) s")
+                }
+                Toggle("Publish location", isOn: $model.mqttSettings.publishLocation)
+                Stepper(value: $model.mqttSettings.queueCapacity, in: 1...128) {
+                    row("Queue capacity", String(model.mqttSettings.queueCapacity))
+                }
+                Stepper(value: $model.mqttSettings.maximumAgeSeconds, in: 1...300) {
+                    row("Maximum queue age", "\(model.mqttSettings.maximumAgeSeconds) s")
+                }
+            } footer: {
+                Text("Use Connect to apply broker, identity and publication settings. Location consent takes effect immediately.")
             }
         }
     }

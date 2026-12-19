@@ -10,6 +10,7 @@ struct StreamStatus {
     var message = "Stopped"
     var rate: Double?
     var missed = 0
+    var maximumSampleGap = 0.0
     private var firstTimestamp: TimeInterval?
     private var lastTimestamp: TimeInterval?
     private var intervals = 0
@@ -27,7 +28,9 @@ struct StreamStatus {
             rate = nil
         }
         if let lastTimestamp, timestamp > lastTimestamp {
-            missed += max(0, Int((timestamp - lastTimestamp) * Double(expectedHz) + 0.5) - 1)
+            let gap = timestamp - lastTimestamp
+            maximumSampleGap = max(maximumSampleGap, gap)
+            missed += max(0, Int(gap * Double(expectedHz) + 0.5) - 1)
         }
         if let firstTimestamp, timestamp - firstTimestamp >= 1 {
             rate = Double(intervals) / (timestamp - firstTimestamp)
@@ -65,6 +68,8 @@ struct SensorSnapshot {
     var pressureStatus = "Stopped"
     var pressureAuthorization = "Unknown"
     var motion: MotionWindow?
+    var capabilities: [String: Bool] = [:]
+    var maximumProcessingGap = 0.0
 }
 
 final class MotionSensors {
@@ -79,6 +84,8 @@ final class MotionSensors {
     private var lastMotionArrival: TimeInterval?
     private var lastPressureArrival: TimeInterval?
     private var motionInterrupted = false
+    private var windowHandler: ((MotionWindow, MeasurementTime) -> Void)?
+    private var pressureHandler: ((Double?, MeasurementTime) -> Void)?
 
     init() {
         callbacks.maxConcurrentOperationCount = 1
@@ -91,12 +98,22 @@ final class MotionSensors {
         gyroHz: Int,
         mode: ProcessingMode,
         rules: MotionRules,
+        onWindow: @escaping (MotionWindow, MeasurementTime) -> Void,
+        onPressure: @escaping (Double?, MeasurementTime) -> Void,
         publish: @escaping (SensorSnapshot) -> Void
     ) {
         queue.async {
             self.stopStreams()
             self.session = session
             self.snapshot = SensorSnapshot()
+            self.snapshot.capabilities = [
+                "accelerometer": self.manager.isAccelerometerAvailable,
+                "gyroscope": self.manager.isGyroAvailable,
+                "device_motion": self.manager.isDeviceMotionAvailable,
+                "pressure": CMAltimeter.isRelativeAltitudeAvailable()
+            ]
+            self.windowHandler = onWindow
+            self.pressureHandler = onPressure
             self.processor = MotionProcessor(requestedHz: motionHz, rules: rules)
             self.lastMotionArrival = nil
             self.lastPressureArrival = nil
@@ -131,6 +148,8 @@ final class MotionSensors {
         session = nil
         timer?.cancel()
         timer = nil
+        windowHandler = nil
+        pressureHandler = nil
         manager.stopAccelerometerUpdates()
         manager.stopGyroUpdates()
         manager.stopDeviceMotionUpdates()
@@ -155,10 +174,9 @@ final class MotionSensors {
             self.snapshot.accelerometer.sample(timestamp: data.timestamp, expectedHz: hz, arrival: arrival)
             self.snapshot.rawAcceleration = acceleration.isFinite ? acceleration : nil
             if process {
-                self.lastMotionArrival = arrival
-                self.motionInterrupted = false
+                self.recordMotionArrival(arrival)
                 if let window = self.processor.ingest(timestamp: data.timestamp, acceleration: acceleration) {
-                    self.snapshot.motion = window
+                    self.deliver(window)
                 }
             }
         }
@@ -205,12 +223,11 @@ final class MotionSensors {
             self.snapshot.fusion.sample(timestamp: data.timestamp, expectedHz: hz, arrival: arrival)
             self.snapshot.gravity = gravity.isFinite ? gravity : nil
             self.snapshot.userAcceleration = acceleration.isFinite ? acceleration : nil
-            self.lastMotionArrival = arrival
-            self.motionInterrupted = false
+            self.recordMotionArrival(arrival)
             if let window = self.processor.ingest(
                 timestamp: data.timestamp, gravity: gravity, userAcceleration: acceleration
             ) {
-                self.snapshot.motion = window
+                self.deliver(window)
             }
         }
     }
@@ -235,12 +252,15 @@ final class MotionSensors {
                 self.snapshot.pressureStatus = error.localizedDescription
                 self.snapshot.pressure = nil
                 self.snapshot.pressureTimestamp = nil
+                self.pressureHandler?(nil, .now())
                 return
             }
             guard let data else { return }
             let pressure = data.pressure.doubleValue * 10
             self.snapshot.pressure = pressure.isFinite && pressure > 0 && data.timestamp.isFinite ? pressure : nil
             self.snapshot.pressureTimestamp = self.snapshot.pressure == nil ? nil : data.timestamp
+            let time = self.snapshot.pressureTimestamp.map { MeasurementTime.fromUptime($0) } ?? .now()
+            self.pressureHandler?(self.snapshot.pressure, time)
             self.snapshot.pressureStatus = self.snapshot.pressure == nil ? "Invalid sample" : "Receiving"
             self.lastPressureArrival = ProcessInfo.processInfo.systemUptime
         }
@@ -261,13 +281,30 @@ final class MotionSensors {
             snapshot.pressure = nil
             snapshot.pressureTimestamp = nil
             snapshot.pressureStatus = "Waiting for samples"
+            pressureHandler?(nil, .now())
         }
     }
 
     private func interruptMotion() {
         guard !motionInterrupted else { return }
         motionInterrupted = true
-        snapshot.motion = processor.interrupt()
+        let window = processor.interrupt(at: ProcessInfo.processInfo.systemUptime)
+        deliver(window)
+    }
+
+    private func deliver(_ window: MotionWindow) {
+        snapshot.motion = window
+        if let timestamp = window.endTimestamp {
+            windowHandler?(window, .fromUptime(timestamp))
+        }
+    }
+
+    private func recordMotionArrival(_ arrival: TimeInterval) {
+        if let lastMotionArrival {
+            snapshot.maximumProcessingGap = max(snapshot.maximumProcessingGap, arrival - lastMotionArrival)
+        }
+        lastMotionArrival = arrival
+        motionInterrupted = false
     }
 
     private static func label(_ status: CMAuthorizationStatus) -> String {

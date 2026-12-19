@@ -91,16 +91,36 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
     @Published private(set) var locationRequestInFlight = false
     @Published private(set) var battery: BatteryReading?
     @Published private(set) var log: [DiagnosticEntry] = []
+    @Published var mqttSettings: MQTTSettings {
+        didSet {
+            if let data = try? JSONEncoder().encode(mqttSettings) {
+                defaults.set(data, forKey: Self.mqttSettingsKey)
+            }
+            if oldValue.enabled && !mqttSettings.enabled { mqtt.disconnect() }
+            if oldValue.publishLocation != mqttSettings.publishLocation {
+                mqtt.setLocationConsent(mqttSettings.publishLocation)
+            }
+        }
+    }
+    @Published var mqttCredentials: MQTTCredentials
+    @Published private(set) var mqttDiagnostics = MQTTDiagnostics()
+    @Published private(set) var mqttSetupMessage: String?
 
     private static let settingsKey = "SlopeWatch.acquisitionSettings"
+    private static let mqttSettingsKey = "SlopeWatch.mqttSettings"
     private let defaults: UserDefaults
     private let motionSensors = MotionSensors()
+    private lazy var mqtt = MQTTPublisher { [weak self] diagnostics in
+        DispatchQueue.main.async { self?.mqttDiagnostics = diagnostics }
+    }
     private var locationManager = CLLocationManager()
     private var locationTimer: Task<Void, Never>?
     private var locationRunning = false
     private var retryingLocation = false
     private var nextRegularFixAt: TimeInterval?
     private var latestFix: CLLocation?
+    private var latestPositionTimestamp: Date?
+    private var lastSensorReport: TimeInterval = -.infinity
     private var lastBatteryPoll: TimeInterval?
     private var previousIdleTimer: Bool?
     private var previousBatteryMonitoring: Bool?
@@ -108,6 +128,9 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        mqttSettings = defaults.data(forKey: Self.mqttSettingsKey)
+            .flatMap { try? JSONDecoder().decode(MQTTSettings.self, from: $0) } ?? MQTTSettings()
+        mqttCredentials = MQTTCredentials.load()
         if let data = defaults.data(forKey: Self.settingsKey),
            let stored = try? JSONDecoder().decode(AcquisitionSettings.self, from: data) {
             settings = stored
@@ -119,10 +142,33 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
         appendLog("Dashboard opened")
     }
 
+    func connectMQTT() {
+        guard mqttSettings.enabled else { return }
+        if let error = mqttSettings.validationError {
+            mqttSetupMessage = error
+            return
+        }
+        if mqttCredentials.username.isEmpty, !mqttCredentials.password.isEmpty {
+            mqttSetupMessage = "Enter a username when using a broker password."
+            return
+        }
+        mqttSetupMessage = mqttCredentials.save() ? nil : "Keychain could not save the credentials for relaunch."
+        mqtt.connect(mqttSettings, credentials: mqttCredentials)
+    }
+
+    func disconnectMQTT() {
+        mqttSetupMessage = nil
+        mqtt.disconnect()
+    }
+
     func start() {
         guard session == nil else { return }
         let id = UUID()
         session = id
+        let publisher = mqtt
+        publisher.begin(TelemetrySession(id: id, deployment: settings.deployment.rawValue.lowercased()))
+        latestPositionTimestamp = nil
+        lastSensorReport = -.infinity
         appendLog("Started \(settings.processing.rawValue) · \(settings.deployment.rawValue)")
         previousBatteryMonitoring = UIDevice.current.isBatteryMonitoringEnabled
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -133,7 +179,9 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
 
         motionSensors.start(
             session: id, motionHz: settings.motionHz, gyroHz: settings.gyroHz,
-            mode: settings.processing, rules: settings.motionRules
+            mode: settings.processing, rules: settings.motionRules,
+            onWindow: { publisher.motion($0, time: $1, session: id) },
+            onPressure: { publisher.updatePressure($0, time: $1, session: id) }
         ) { [weak self] snapshot in
             DispatchQueue.main.async {
                 guard let self, self.session == id else { return }
@@ -143,8 +191,9 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
     }
 
     func stop(message: String = "Acquisition stopped") {
-        guard session != nil else { return }
+        guard let id = session else { return }
         session = nil
+        mqtt.end(id)
         motionSensors.stop()
         resetLocation()
         locationStatus = "Stopped"
@@ -160,8 +209,14 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
 
     func sceneChanged(to phase: ScenePhase) {
         sceneIsActive = phase == .active
-        if phase == .background { stop(message: "Acquisition stopped in background") }
-        if sceneIsActive { updateLocationAuthorization() }
+        if phase == .background {
+            stop(message: "Acquisition stopped in background")
+            mqtt.setForeground(false)
+        }
+        if sceneIsActive {
+            mqtt.setForeground(true)
+            updateLocationAuthorization()
+        }
         updateIdleTimer()
     }
 
@@ -183,7 +238,22 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
                 && (-1...Double(settings.locationFreshnessSeconds)).contains(age)
                 && (latestFix.map { candidate.timestamp >= $0.timestamp } ?? true)
         })
-        if let fix { latestFix = fix }
+        if let fix {
+            latestFix = fix
+            if let id = session, latestPositionTimestamp.map({ fix.timestamp > $0 }) ?? true {
+                latestPositionTimestamp = fix.timestamp
+                if mqttSettings.publishLocation {
+                    let time = MeasurementTime.fromDate(fix.timestamp)
+                    var position: [String: Any] = [
+                        "latitude_deg": fix.coordinate.latitude, "longitude_deg": fix.coordinate.longitude,
+                        "horizontal_accuracy_m": fix.horizontalAccuracy, "fix_at": TelemetryJSON.timestamp(fix.timestamp),
+                        "fix_age_s": max(0, now.timeIntervalSince(fix.timestamp)), "valid": true
+                    ]
+                    if fix.verticalAccuracy >= 0, fix.altitude.isFinite { position["altitude_m"] = fix.altitude }
+                    mqtt.position(position, time: time, session: id)
+                }
+            }
+        }
         if continuous {
             setLocationStatus(fix == nil ? "Waiting for a fresh fix" : "Receiving")
         } else {
@@ -326,6 +396,26 @@ final class MonitorModel: NSObject, ObservableObject, @preconcurrency CLLocation
             location = LocationReading(fix: latestFix, age: max(0, -latestFix.timestamp.timeIntervalSinceNow))
         }
         updateBattery()
+        let now = ProcessInfo.processInfo.systemUptime
+        if let id = session, now - lastSensorReport >= 1 {
+            lastSensorReport = now
+            let motion = settings.processing == .raw ? snapshot.accelerometer : snapshot.fusion
+            var capabilities = snapshot.capabilities
+            capabilities["location"] = CLLocationManager.significantLocationChangeMonitoringAvailable()
+                || locationManager.authorizationStatus == .authorizedWhenInUse
+                || locationManager.authorizationStatus == .authorizedAlways
+            capabilities["battery"] = battery?.percentage != nil
+            var health: [String: Any] = [
+                "effective_sample_rate_hz": TelemetryJSON.nullable(motion.rate),
+                "gyro_rate_hz": TelemetryJSON.nullable(snapshot.gyro.rate),
+                "estimated_missed_motion_samples": motion.missed,
+                "battery_pct": TelemetryJSON.nullable(battery?.percentage)
+            ]
+            if mqttSettings.publishLocation, let age = location?.age { health["last_location_age_s"] = age }
+            mqtt.updateSensors(capabilities: capabilities, health: health,
+                               maximumSampleGap: motion.maximumSampleGap,
+                               maximumProcessingGap: snapshot.maximumProcessingGap, session: id)
+        }
     }
 
     private func setLocationStatus(_ status: String) {
