@@ -200,8 +200,6 @@ struct DashboardView: View {
                 Picker("Location acquisition", selection: $model.settings.locationMode) {
                     ForEach(LocationMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("location-acquisition")
                 Stepper(value: $model.settings.locationFreshnessSeconds, in: 5...120, step: 5) {
                     row("Mark stale after", "\(model.settings.locationFreshnessSeconds) s")
                 }
@@ -211,7 +209,6 @@ struct DashboardView: View {
             if model.settings.locationMode == .continuous {
                 Section {
                     Toggle("Allow background monitoring", isOn: $model.settings.allowBackgroundMonitoring)
-                        .accessibilityIdentifier("background-monitoring")
                 } footer: {
                     Text("Experimental monitoring while locked or using another app increases battery use. GPS publication is controlled separately in MQTT settings.")
                 }
