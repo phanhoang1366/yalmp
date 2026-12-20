@@ -2,6 +2,9 @@ import { axis, local, zone } from "./time";
 import type { Station } from "./main";
 type Field = [string, string, string, number];
 type Bucket = {
+  steps?: { at: number; value: number | null }[];
+  profile_version?: number;
+  out_of_range?: boolean;
   at: number;
   end: number;
   low: number | null;
@@ -27,7 +30,23 @@ type Point = { at: number; value: number; split: boolean };
 function samples(line: Line, from: number, gap: number) {
   const points: Point[] = [];
   let split = true;
+  let version: number | undefined;
   for (const b of line.values) {
+    if (version !== b.profile_version) split = true;
+    version = b.profile_version;
+    if (b.steps) {
+      for (const { at, value } of b.steps) {
+        if (at < from) continue;
+        if (value === null) {
+          split = true;
+          continue;
+        }
+        const prev = points[points.length - 1];
+        points.push({ at, value, split: split || !prev || at - prev.at > gap });
+        split = false;
+      }
+      continue;
+    }
     if (b.low === null || b.high === null) {
       split = true;
       continue;
@@ -256,9 +275,11 @@ export class HistoryChart {
       .map((id) => {
         const latest = this.stations.find((s) => s.node === id)?.latest;
         return (
-          (field === "motion"
-            ? latest?.MOT
-            : Object.values(latest ?? {}).find((r) => field in r.data)
+          (field === "rain_state" || field === "soil_relative_percent"
+            ? latest?.ENV
+            : field === "motion"
+              ? latest?.MOT
+              : Object.values(latest ?? {}).find((r) => field in r.data)
           )?.seen ?? 0
         );
       })
@@ -393,6 +414,8 @@ export class HistoryChart {
       ),
     );
     const [, , unit, precision] = this.selected;
+    const rain = this.field.value === "rain_state";
+    const soil = this.field.value === "soil_relative_percent";
     const log = this.scale.checked && unit === "g";
     const event =
       unit === "g" ||
@@ -408,9 +431,12 @@ export class HistoryChart {
         "vibration start",
       );
     if (!points.length) {
-      this.plot.textContent = primary.length
-        ? "No valid measurements in this range."
-        : "No historical data in this range.";
+      this.plot.textContent =
+        rain && primary.length
+          ? "Rain plate state unknown in this range."
+          : primary.length
+            ? "No valid measurements in this range."
+            : "No historical data in this range.";
       this.inspect.textContent = "";
       this.status.textContent = primary.length && event ? totals(primary) : "";
       this.plot.onpointerdown =
@@ -426,8 +452,8 @@ export class HistoryChart {
     const low = Math.min(...points),
       high = Math.max(...points);
     const transform = (v: number) => (log ? Math.log1p(v / 0.001) : v);
-    const min = transform(log ? 0 : low),
-      max = transform(high),
+    const min = transform(log || rain || soil ? 0 : low),
+      max = transform(rain ? 1 : soil ? 100 : high),
       span = max - min || 1;
     const from = this.until - this.span;
     const x = (t: number) => L + (R - L) * Math.max(0, (t - from) / this.span);
@@ -445,10 +471,10 @@ export class HistoryChart {
       7,
       Math.max(precision, Math.ceil(-Math.log10((high - low || 1) / 4))),
     );
-    for (let i = 0; i <= (max === min ? 0 : 4); i++) {
+    for (let i = 0; i <= (max === min ? 0 : 4); i += rain ? 4 : 1) {
       const v = log ? Math.expm1((i * span) / 4) * 0.001 : min + (i * span) / 4;
       parts.push(
-        `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}"/><text text-anchor="end" x="${L - 6}" y="${y(v) + 4}">${v.toFixed(digits)}</text>`,
+        `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}"/><text text-anchor="end" x="${L - 6}" y="${y(v) + 4}">${rain ? (v ? "Wet" : "Dry") : soil ? v + "%" : v.toFixed(digits)}</text>`,
       );
     }
     for (let i = 0; i <= ticks; i++) {
@@ -495,11 +521,20 @@ export class HistoryChart {
           Y = y(p.value);
         path += p.split
           ? "M" + X + " " + Y
-          : line.field === "battery_pct"
+          : rain || line.field === "battery_pct"
             ? "H" + X + "V" + Y
             : "L" + X + " " + Y;
         if (p.split && (!data[i + 1] || data[i + 1].split)) path += "v0.25";
-        add(p.at, name + " " + p.value + " " + unit);
+        add(
+          p.at,
+          name +
+            " " +
+            (rain
+              ? p.value
+                ? "Wet"
+                : "Dry"
+              : (soil ? p.value.toFixed(1) : p.value) + " " + unit),
+        );
       });
       parts.push(
         `<path class="${color(line)}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" d="${path}"/>`,
@@ -532,14 +567,15 @@ export class HistoryChart {
       }
       return { name, line, data, gap };
     });
-    const desc =
-      (compared ? this.selected[1] : this.node.value) +
-      " · " +
-      low.toFixed(precision) +
-      " to " +
-      high.toFixed(precision) +
-      " " +
-      unit;
+    const desc = rain
+      ? this.node.value
+      : (compared ? this.selected[1] : this.node.value) +
+        " · " +
+        low.toFixed(precision) +
+        " to " +
+        high.toFixed(precision) +
+        " " +
+        unit;
     this.plot.innerHTML = `<svg role="img" aria-label="${desc}" viewBox="0 0 ${W} ${H}">${parts.join("")}<line class="cursor" y1="0" y2="224" visibility="hidden"/></svg>`;
     const legend = series
       .map(
@@ -553,6 +589,9 @@ export class HistoryChart {
       desc +
       " · " +
       zone +
+      (primary.some((b) => b.out_of_range)
+        ? " · Includes readings outside the reference range"
+        : "") +
       (event
         ? " · ● Impact · ▲ Vibration start" +
           (compared ? "" : " · " + totals(primary))

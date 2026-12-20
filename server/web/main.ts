@@ -3,6 +3,22 @@ import { local } from "./time";
 import { Geography, type Provider } from "./geography";
 import { diagnostics, duration } from "./diagnostics";
 export type Reading = {
+  derived?: Record<
+    string,
+    {
+      value: number | string | null;
+      out_of_range: boolean;
+      profile: {
+        version: number;
+        reference: string;
+        effective_at: string;
+        method: string;
+        provisional: boolean;
+        dry_adc: number;
+        wet_adc: number;
+      };
+    }
+  >;
   ttl_ms: number;
   seen: number;
   mode: string;
@@ -41,8 +57,16 @@ const fields: Record<string, [string, string, string, string, number]> = {
   pitch_deg: ["MOT", "accelerometer", "Pitch", "°", 2],
   temperature_c: ["ENV", "air_temperature", "Temperature", "°C", 2],
   humidity_percent: ["ENV", "relative_humidity", "Humidity", "%", 1],
-  rain_raw: ["ENV", "surface_wetness", "Rain", "ADC counts", 0],
-  soil_raw: ["ENV", "soil_moisture", "Soil", "ADC counts", 0],
+  soil_relative_percent: [
+    "ENV",
+    "soil_moisture",
+    "Relative soil moisture",
+    "%",
+    1,
+  ],
+  rain_state: ["ENV", "surface_wetness", "Rain plate", "Dry/Wet", 0],
+  rain_raw: ["ENV", "surface_wetness", "Rain plate ADC", "counts", 0],
+  soil_raw: ["ENV", "soil_moisture", "Soil ADC", "counts", 0],
   pressure_hpa: ["ENV", "pressure", "Pressure", "hPa", 2],
   latitude_deg: ["POS", "location", "Latitude", "°", 5],
   longitude_deg: ["POS", "location", "Longitude", "°", 5],
@@ -147,21 +171,45 @@ let nodes: Station[] = [],
   events: MotionEvent[] = [],
   stats: Stats | undefined,
   failed = false;
+const rawKey = (key: string) =>
+  key === "rain_state"
+    ? "rain_raw"
+    : key === "soil_relative_percent"
+      ? "soil_raw"
+      : key;
 const available = (n: Station) =>
   Object.keys(fields).filter((k) => {
     const [kind, cap] = fields[k];
+    if (rawKey(k) !== k)
+      return (
+        !!n.latest.ENV?.derived?.[k] && n.meta?.capabilities?.[cap] !== false
+      );
     return n.meta?.capabilities?.[cap] ?? k in (n.latest[kind]?.data ?? {});
   });
 function value(n: Station, k: string) {
   const [kind, , , unit, precision] = fields[k],
     r = n.latest[kind],
-    v = r?.data[k];
+    v = r?.data[rawKey(k)];
+  const result = r?.derived?.[k];
+  if (result && typeof v === "number") {
+    const value = result.value;
+    const display =
+      typeof value === "number"
+        ? value.toFixed(precision) + " " + unit
+        : value === null || failed
+          ? "Unknown"
+          : escapeText(value);
+    return (
+      display +
+      (result.out_of_range ? " " + warn("Outside reference range") : "")
+    );
+  }
   if (typeof v === "number") return v.toFixed(precision) + " " + unit;
   if (v === null && kind !== "HEALTH" && kind !== "POS")
     return (
       warn("Invalid") +
-      (n.last_valid[k]
-        ? "<small>Last valid " + age(n.last_valid[k]) + "</small>"
+      (n.last_valid[rawKey(k)]
+        ? "<small>Last valid " + age(n.last_valid[rawKey(k)]) + "</small>"
         : "")
     );
   return "No reading";
@@ -169,7 +217,7 @@ function value(n: Station, k: string) {
 function state(n: Station, kind: string, key?: string) {
   const r = n.latest[kind];
   if (!r) return "";
-  const stale = r.stale || (key && r.field_stale?.[key]);
+  const stale = r.stale || (key && r.field_stale?.[rawKey(key)]);
   return (
     (failed ? warn("Update failed") : stale ? warn("Stale") : "Current") +
     " · " +
@@ -177,9 +225,18 @@ function state(n: Station, kind: string, key?: string) {
   );
 }
 function summary(n: Station, kind: string) {
-  const keys = available(n).filter(
-    (k) => fields[k][0] === kind && (kind !== "MOT" || k.endsWith("_g")),
-  );
+  const all = available(n);
+  const keys = all
+    .filter(
+      (k) =>
+        !(
+          (k === "rain_raw" && all.includes("rain_state")) ||
+          (k === "soil_raw" && all.includes("soil_relative_percent"))
+        ),
+    )
+    .filter(
+      (k) => fields[k][0] === kind && (kind !== "MOT" || k.endsWith("_g")),
+    );
   if (!keys.length) {
     const caps = n.meta?.capabilities;
     return Object.values(fields)
@@ -194,13 +251,15 @@ function summary(n: Station, kind: string) {
       fields[k][2] +
       " " +
       value(n, k) +
-      (r?.field_stale?.[k] && !r.stale && typeof r.data[k] === "number"
+      (r?.field_stale?.[rawKey(k)] &&
+      !r.stale &&
+      typeof r.data[rawKey(k)] === "number"
         ? " " + warn("Stale")
         : ""),
   );
   if (!r) return lines.join("<br>");
   const current = keys.some(
-    (k) => typeof r.data[k] === "number" && !r.field_stale?.[k],
+    (k) => typeof r.data[rawKey(k)] === "number" && !r.field_stale?.[rawKey(k)],
   );
   return (
     lines.join("<br>") +
@@ -390,7 +449,7 @@ function render() {
           return [
             title,
             value(n, k),
-            typeof r?.data[k] === "number"
+            typeof r?.data[rawKey(k)] === "number"
               ? state(n, kind, k)
               : r
                 ? age(r.at)

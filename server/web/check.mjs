@@ -185,6 +185,40 @@ try {
       await check("path");
       await page.locator("#station").selectOption("duo-s-01");
       await page.getByText(/Configured installation/).waitFor();
+      if (process.env.SW_CALIBRATION) {
+        assert.match(
+          await page.locator("#current").innerText(),
+          /Relative soil moisture/,
+        );
+        assert.match(
+          await page.locator("#current").innerText(),
+          /Outside reference range/,
+        );
+        await page.locator("#diag-Calibration summary").click();
+        assert.match(
+          await page.locator("#diag-Calibration").innerText(),
+          /Provisional/,
+        );
+        const channel = page.locator("#history select").nth(1);
+        await channel.selectOption("rain_state");
+        await svg.waitFor();
+        assert.match(
+          await svg.innerText().catch(() => svg.textContent()),
+          /Dry/,
+        );
+        assert.match(
+          await svg.locator("path").first().getAttribute("d"),
+          /H.*V/,
+        );
+        await svg.scrollIntoViewIfNeeded();
+        await check("rain");
+        await channel.selectOption("soil_relative_percent");
+        await svg.waitFor();
+        assert.match(await svg.textContent(), /100%/);
+        await check("soil");
+        await channel.selectOption("rain_raw");
+        await svg.waitFor();
+      }
       await page.locator("#location button").first().click();
       await page.locator("#location .map").waitFor();
       assert(!(await page.getByText("Show path", { exact: true }).isVisible()));

@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -38,6 +40,23 @@ func TestGenerateDemo(t *testing.T) {
 			s.seen = s.at
 		}
 		s.stamp = time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano)
+		put(t, db, s)
+	}
+	// Backfill a soil ramp and a wet/dry cycle before the latest snapshot.
+	for i := 0; i < 60; i++ {
+		adc := 4085
+		if i%21 >= 8 {
+			adc = 2600
+		}
+		if i == 32 {
+			adc = -1
+		}
+		s := observation(t, at-300000, i, adc)
+		*s.tick = 1000000 + int64(i)*5000
+		s.session = "demo-rain"
+		s.seen = at
+		s.stamp = time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano)
+		s.data = strings.Replace(s.data, "2265", strconv.Itoa(3260-i*34), 1)
 		put(t, db, s)
 	}
 	// Two observation clocks, different cadences and a deliberate outage.

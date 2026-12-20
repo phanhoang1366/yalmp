@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slopewatch/internal/calibration"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ type stats struct {
 	start                                                                                                                 time.Time
 }
 type app struct {
+	profiles  calibration.Catalog
 	locations mapSettings
 	intervals map[string]cadence
 	db        *store
@@ -189,6 +191,10 @@ func main() {
 	}
 	defer db.close()
 	a := &app{db: db, prefix: prefix, queue: make(chan sample, 512), stats: stats{start: time.Now()}}
+	a.profiles, e = calibration.Load(env("CALIBRATION", ""))
+	if e != nil {
+		log.Fatalf("SW_CALIBRATION: %v", e)
+	}
 	if json.Unmarshal([]byte(env("INTERVALS", "{}")), &a.intervals) != nil {
 		log.Fatal("invalid SW_INTERVALS")
 	}

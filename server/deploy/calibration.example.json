@@ -1,0 +1,16 @@
+[
+  {
+    "node": "duo-s-01", "sensor": "soil", "version": 1,
+    "effective_at": "1970-01-01T00:00:00Z",
+    "method": "linear", "dry_adc": 3260, "wet_adc": 1270,
+    "reference": "air_water", "provisional": true
+  },
+  {
+    "node": "duo-s-01", "sensor": "rain", "version": 1,
+    "effective_at": "1970-01-01T00:00:00Z",
+    "method": "hysteresis", "dry_adc": 4085, "wet_adc": 1820,
+    "wet_threshold": 3000, "dry_threshold": 3800,
+    "wet_samples": 2, "dry_samples": 6, "max_gap_ms": 15000,
+    "reference": "tap_water", "provisional": true
+  }
+]

@@ -42,6 +42,10 @@ Vite proxies API requests to 127.0.0.1:8080. To inspect the embedded build use `
 
 `SW_LOAD=1 go test -count=1 -run TestHistoryLoad -v .` creates one million 1 Hz synthetic motion rows in a temporary SQLite database, then queries 15 minutes and seven days during 10 Hz diagnostic writes. Allow at least 1 GiB of free scratch space. The seed uses direct SQL and omits identity records. Its size and speed cannot predict production storage or MQTT throughput. At 250,000 observations/day, 30 days means about 7.5 million readings plus indexes, identities, WAL and backups. Measure actual growth and free space on the target.
 
+## Environmental calibration
+
+[Enable provisional soil and rain profiles](calibration.md) by setting SW_CALIBRATION to a JSON file on the server. Calibration is optional. Raw 12-bit ADC readings remain authoritative. The [example](deploy/calibration.example.json) applies only to duo-s-01 and includes all its retained history. Review hardware identity and start times before enabling it.
+
 ## Compare observations
 
 Choose **Compare nodes** on Overview and select up to four motion-capable nodes. Choose peak, RMS, roll or pitch. Turn comparison off to return to one node with both acceleration series. The shared cursor shows the nearest retained observation per series, including its signed millisecond offset. An empty interval shows no reading. The gateway records serial receipt time. The iPhone records sample or window time. Clock skew, transport and window boundaries can differ. Markers show observed counter changes per node. Two impacts at similar times may refer to one physical event. The service does no automatic alignment or incident grouping.
@@ -85,6 +89,7 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 | `nodes?after=ID` | Up to 100 nodes sorted by exact ID, exclusive cursor. Includes metadata and capabilities, status and observation times, last non-control receipt, diagnostic state, last_valid times and latest by kind with source stamp, basis, session, sequence, data and stale flag. Dashboard reads up to 1,000 nodes. |
 | `track?node=ID&from=MS&to=MS` | Portable positions only, [from,to), at most seven days. Each point contains at, lat, lon, session and break. At most 1,001 paired fixes, retaining the last fix per epoch-aligned bucket. Optional width in ms must be at least ceil(span/1000) and at most seven days. A break starts a new segment. |
 | `events` | Last 50 observed motion counter changes across nodes, newest first, with peak and counts |
+| `history` and `export.csv` with `field=soil_relative_percent` or `field=rain_state` | Derived ENV readings using the profile effective at the source time. See [calibrated fields, timeline and CSV columns](calibration.md#api-and-csv). |
 | `history?node=ID&field=peak_g&from=MS&to=MS` | One channel over [from,to), at most seven days. Up to 501 nonempty epoch-aligned buckets. Optional width in ms must be at least ceil(span/500) and at most seven days. Each bucket has start at, last observation end, low/high, missing and suspect counts, impacts and vibrations. Null extrema mean no valid value. |
 | `export.csv?node=ID&field=peak_g&from=MS&to=MS` | Same bounds, up to 650,000 unbucketed transmissions, including repeats. Empty cells preserve missing values. Treat identifiers and sequences as text when importing. |
 

@@ -135,6 +135,12 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		applyFreshness(n, latest, t, a.intervals[str(n["node"])])
+		if n["source"] == "gateway" && latest["ENV"] != nil {
+			if e = a.calibrateLatest(ctx, tx, str(n["node"]), latest["ENV"]); e != nil {
+				reply(w, nil, e)
+				return
+			}
+		}
 		if point, ok := a.locations.fixed[str(n["node"])]; ok {
 			n["installation"] = point
 		}
@@ -156,6 +162,9 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "battery_pct": "HEALTH"}
 
 type bucket struct {
+	Steps       []step   `json:"steps,omitempty"`
+	Version     int      `json:"profile_version,omitempty"`
+	Outside     bool     `json:"out_of_range,omitempty"`
 	LowAt       *int64   `json:"low_at,omitempty"`
 	HighAt      *int64   `json:"high_at,omitempty"`
 	ImpactAt    *int64   `json:"impact_at,omitempty"`
@@ -175,11 +184,16 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 	node, field := q.Get("node"), q.Get("field")
 	from, e1 := strconv.ParseInt(q.Get("from"), 10, 64)
 	to, e2 := strconv.ParseInt(q.Get("to"), 10, 64)
-	if !nodeID.MatchString(node) || channels[field] == "" || e1 != nil || e2 != nil || from < 0 || to <= from || to-from > 7*day {
+	sensor := derivedFields[field]
+	if !nodeID.MatchString(node) || (channels[field] == "" && sensor == "") || e1 != nil || e2 != nil || from < 0 || to <= from || to-from > 7*day {
 		http.Error(w, "invalid node, field or range", 400)
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, ".csv") {
+		if sensor != "" {
+			a.export(w, r, node, sensor+"_raw", from, to)
+			return
+		}
 		a.export(w, r, node, field, from, to)
 		return
 	}
@@ -191,6 +205,11 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		width = v
+	}
+	if sensor != "" {
+		data, err := a.calibratedHistory(r.Context(), node, sensor, from, to, width)
+		reply(w, data, err)
+		return
 	}
 	// A bounded series of index range seeks avoids sorting a week of data
 	// and transferring every observation through database/sql.
@@ -261,7 +280,23 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 		http.Error(w, "select a shorter range", 413)
 		return
 	}
-	rows, e := tx.QueryContext(r.Context(), "SELECT at,stamp,basis,seen,session,gateway,seq,record,tick,suspect,"+field+",impacts,vibrations"+filter, argsQuery...)
+	header := []string{"at_ms", "source_utc", "basis", "seen_ms", "session", "gateway", "sequence", "record", "uptime_ms", "suspect", field, "impacts", "vibrations"}
+	var d *evaluator
+	sensor := strings.TrimSuffix(field, "_raw")
+	order := ""
+	if derivedNames[sensor] != "" && len(a.profiles[node][sensor]) > 0 {
+		if r.URL.Query().Get("field") == derivedNames[sensor] {
+			header[10] = sensor + "_raw_adc_counts"
+		}
+		d, e = a.prepareCalibration(r.Context(), tx, node, sensor, from)
+		if e != nil {
+			reply(w, nil, e)
+			return
+		}
+		header = append(header, derivedNames[sensor], "profile_version", "provisional", "out_of_range", "repeated")
+		order = ",extended,id"
+	}
+	rows, e := tx.QueryContext(r.Context(), "SELECT at,stamp,basis,seen,session,gateway,seq,record,tick,suspect,"+field+",impacts,vibrations,repeated"+filter+order, argsQuery...)
 	if e != nil {
 		reply(w, nil, e)
 		return
@@ -270,12 +305,14 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 	w.Header().Set("Content-Type", "text/csv")
 	w.Header().Set("Content-Disposition", "attachment; filename=history.csv")
 	out := csv.NewWriter(w)
-	out.Write([]string{"at_ms", "source_utc", "basis", "seen_ms", "session", "gateway", "sequence", "record", "uptime_ms", "suspect", field, "impacts", "vibrations"})
+	out.Write(header)
 	var vals [13]any
-	var args [13]any
+	var args [14]any
 	for i := range vals {
 		args[i] = &vals[i]
 	}
+	var repeat bool
+	args[13] = &repeat
 	for rows.Next() {
 		if rows.Scan(args[:]...) != nil {
 			panic(http.ErrAbortHandler)
@@ -289,7 +326,30 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 				}
 			}
 		}
-		if out.Write(row[:]) != nil {
+		record := row[:]
+		if d != nil {
+			extra := []string{"", "", "", "", strconv.FormatBool(repeat)}
+			if !repeat && row[9] == "0" && row[5] != "" {
+				var raw *int
+				if x, ok := vals[10].(int64); ok {
+					v := int(x)
+					raw = &v
+				}
+				v := d.observe(vals[0].(int64), raw)
+				if v.Profile != nil {
+					extra[1] = strconv.Itoa(v.Profile.Version)
+					extra[2] = strconv.FormatBool(*v.Profile.Provisional)
+					if raw != nil {
+						extra[3] = strconv.FormatBool(v.Outside)
+					}
+					if v.Value != nil {
+						extra[0] = fmt.Sprint(v.Value)
+					}
+				}
+			}
+			record = append(record, extra...)
+		}
+		if out.Write(record) != nil {
 			return
 		}
 	}

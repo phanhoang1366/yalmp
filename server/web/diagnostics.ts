@@ -88,6 +88,22 @@ export function diagnostics(root: HTMLElement, n: Station) {
   const delivery = h.delivery as Record<string, unknown> | undefined;
   const storage = h.storage as Record<string, unknown> | undefined;
   const ios = n.source === "ios";
+  const calibration: Rows = [];
+  for (const [key, result] of Object.entries(n.latest.ENV?.derived ?? {})) {
+    const name = key === "rain_state" ? "Rain plate" : "Relative soil moisture";
+    const p = result.profile;
+    calibration.push(
+      [name, "v" + p.version + (p.provisional ? " · Provisional" : "")],
+      ["Method", p.method + " · " + p.reference.replaceAll("_", " ")],
+      ["Dry / wet ADC", p.dry_adc + " / " + p.wet_adc],
+      ["Effective from", local(Date.parse(p.effective_at))],
+    );
+  }
+  section(
+    "Calibration",
+    calibration,
+    "Percentages describe relative sensor response. Plate state describes surface wetness.",
+  );
   section("Device", [
     [
       "Source",
