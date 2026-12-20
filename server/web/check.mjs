@@ -9,9 +9,20 @@ try {
       const page = await browser.newPage({
         viewport: { width, height: width === 375 ? 667 : 800 },
         colorScheme,
+        timezoneId: width === 375 ? "Asia/Ho_Chi_Minh" : "America/New_York",
         hasTouch: width === 375,
       });
       const errors = [];
+      let tiles = 0,
+        polls = 0,
+        historyQueries = 0;
+      page.on("request", (r) => {
+        if (r.url().includes("/history?")) historyQueries++;
+      });
+      await page.route("https://tile.openstreetmap.org/**", (route) => {
+        tiles++;
+        return route.abort();
+      });
       page.setDefaultTimeout(12000);
       page.on("pageerror", (e) => errors.push(e));
       let mode = "loading";
@@ -23,6 +34,8 @@ try {
         if (mode === "empty") return route.fulfill({ json: [] });
         const response = await route.fetch();
         const nodes = await response.json();
+        polls++;
+        nodes.find((n) => n.node === "duo-s-01").installation = [0.001, 0.002];
         const phone = nodes.find((n) => n.node === "iphone6s-01");
         phone.latest.HEALTH.data.environment_stale = true;
         phone.latest.HEALTH.data.foreground_absence_s = 1126.264;
@@ -57,7 +70,9 @@ try {
           ),
         });
       }
-      await page.locator("#overviewChart .rms").waitFor({ state: "attached" });
+      await page
+        .locator("#overviewChart path.rms")
+        .waitFor({ state: "attached" });
       await page
         .getByText("3 impacts · Vibration started", { exact: true })
         .waitFor();
@@ -65,6 +80,67 @@ try {
       await age.click();
       assert(!(await age.innerText()).includes("ago"));
       await check("overview");
+      assert.equal(tiles, 0);
+      const overview = page.locator("#overviewChart");
+      await overview.getByText("Compare nodes").click();
+      await overview.locator("fieldset input").first().uncheck();
+      await overview.locator("fieldset input").last().check();
+      await overview
+        .locator('path.series1[fill="none"]')
+        .waitFor({ state: "attached" });
+      await overview.getByText(/sample time/).waitFor();
+      const line = await overview
+        .locator('path.series0[fill="none"]')
+        .getAttribute("d");
+      assert(line.includes("L") && line.split("M").length >= 3);
+      await overview.locator(".plot").press("ArrowRight");
+      for (const id of ["duo-s-01", "iphone6s-01"])
+        assert((await overview.locator("output").innerText()).includes(id));
+      await check("compare");
+      await page.locator("#inventorySwitch").click();
+      await page.locator("#mapInventory .tileError").waitFor();
+      assert(tiles > 0);
+      assert(
+        await page
+          .locator("#mapInventory .leaflet-tooltip")
+          .first()
+          .evaluate((e) => e.clientWidth > 55),
+      );
+      assert.equal(await page.locator(".mapLinks a").count(), 2);
+      await page.locator("#mapInventory .leaflet-control-zoom-out").click();
+      await page.waitForTimeout(500);
+      const zoom = await page
+        .locator("#mapInventory .leaflet-tile")
+        .first()
+        .getAttribute("src");
+      const start = polls,
+        initial = historyQueries;
+      await page.waitForResponse("**/api/v1/events");
+      if (width === 1200 && colorScheme === "light") {
+        for (let i = 0; i < 25; i++) {
+          const polled = page.waitForResponse("**/api/v1/events");
+          await page.evaluate(() =>
+            document.dispatchEvent(new Event("visibilitychange")),
+          );
+          await polled;
+          await page.waitForTimeout(80);
+        }
+        assert.equal(historyQueries, initial);
+        assert.equal(await page.locator(".leaflet-container").count(), 1);
+        assert.equal(await page.locator(".leaflet-tooltip").count(), 2);
+      }
+      assert(polls >= start);
+      assert.equal(await overview.locator("fieldset input:checked").count(), 2);
+      assert.equal(
+        await page
+          .locator("#mapInventory .leaflet-tile")
+          .first()
+          .getAttribute("src"),
+        zoom,
+      );
+      await check("map");
+      await page.locator("#inventorySwitch").click();
+      assert.equal(await page.locator(".leaflet-container").count(), 0);
       await page
         .getByRole("link", { name: "demo", exact: true })
         .first()
@@ -75,10 +151,16 @@ try {
       await svg.scrollIntoViewIfNeeded();
       await page.locator("#history input").check();
       await page.locator("#history .plot").press("ArrowRight");
-      assert.match(await page.locator("#history output").innerText(), /UTC/);
+      assert.doesNotMatch(
+        await page.locator("#history output").innerText(),
+        / UTC /,
+      );
       if (width === 375) await svg.tap();
       else await svg.hover();
-      assert.match(await page.locator("#history output").innerText(), /UTC/);
+      assert.match(
+        await page.locator("#history output").innerText(),
+        /Peak|RMS/,
+      );
       assert.equal(await page.locator("#history .exports a").count(), 2);
       assert.equal(await page.locator("#history .vibration").count(), 1);
       await check("plot");
@@ -97,6 +179,15 @@ try {
       );
       assert.match(await page.locator("#diagnostics").textContent(), /487 ms/);
       await check("diagnostics");
+      await page.locator("#location button").first().click();
+      await page.getByText("Show path", { exact: true }).click();
+      await page.getByText("Path for selected history range").waitFor();
+      await check("path");
+      await page.locator("#station").selectOption("duo-s-01");
+      await page.getByText(/Configured installation/).waitFor();
+      await page.locator("#location button").first().click();
+      await page.locator("#location .map").waitFor();
+      assert(!(await page.getByText("Show path", { exact: true }).isVisible()));
       await page.getByRole("link", { name: "System", exact: true }).click();
       await page.getByText("Write failures").waitFor();
       await check("system");

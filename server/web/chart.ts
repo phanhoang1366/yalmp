@@ -1,3 +1,4 @@
+import { axis, local, zone } from "./time";
 import type { Station } from "./main";
 type Field = [string, string, string, number];
 type Bucket = {
@@ -14,7 +15,42 @@ type Bucket = {
   missing: number;
   suspect: number;
 };
-type Line = { field: string; values: Bucket[] };
+type Line = { node: string; field: string; values: Bucket[] };
+const metrics: Field[] = [
+  ["peak_g", "Peak acceleration", "g", 3],
+  ["rms_g", "RMS acceleration", "g", 3],
+  ["roll_deg", "Roll", "°", 2],
+  ["pitch_deg", "Pitch", "°", 2],
+];
+const maxNodes = 4;
+type Point = { at: number; value: number; split: boolean };
+function samples(line: Line, from: number, gap: number) {
+  const points: Point[] = [];
+  let split = true;
+  for (const b of line.values) {
+    if (b.low === null || b.high === null) {
+      split = true;
+      continue;
+    }
+    const a = b.low_at ?? b.end,
+      z = b.high_at ?? b.end;
+    const pair = [{ at: a, value: b.low }];
+    if (a !== z || b.high !== b.low) pair.push({ at: z, value: b.high });
+    pair.sort((a, b) => a.at - b.at);
+    for (const p of pair) {
+      if (p.at < from) continue;
+      const last = points[points.length - 1];
+      points.push({
+        ...p,
+        split:
+          split || !!b.missing || !!b.suspect || !last || p.at - last.at > gap,
+      });
+      split = false;
+    }
+    split = !!b.missing || !!b.suspect;
+  }
+  return points;
+}
 const motion: Field = ["motion", "Peak + RMS (g)", "g", 3];
 function choices(control: HTMLSelectElement, items: string[][]) {
   if (
@@ -29,10 +65,74 @@ function choices(control: HTMLSelectElement, items: string[][]) {
 function count(n: number, s: string) {
   return n + " " + s + (n === 1 ? "" : "s");
 }
-function exact(t: number) {
-  return new Date(t).toISOString().replace("T", " ").replace("Z", " UTC");
-}
 export class HistoryChart {
+  private comparing = false;
+  private checked = new Set<string>();
+  private colors = new Map<string, number>();
+  private list: HTMLFieldSetElement;
+  private toggle: HTMLButtonElement;
+  private get selectedNodes() {
+    return this.comparing
+      ? this.stations.filter((s) => this.checked.has(s.node)).map((s) => s.node)
+      : [this.node.value];
+  }
+  private configure() {
+    this.fields = this.comparing ? metrics : [motion];
+    choices(
+      this.field,
+      this.fields.map(([v, label]) => [v, label]),
+    );
+    this.toggle.hidden = this.stations.length < 2 && !this.comparing;
+    this.toggle.setAttribute("aria-pressed", String(this.comparing));
+    this.field.parentElement!.hidden = !this.comparing;
+    this.node.parentElement!.hidden =
+      this.comparing || this.stations.length === 1;
+    this.list.hidden = !this.comparing;
+    if (!this.comparing) return;
+    const ids = this.stations.map((s) => s.node);
+    for (const id of this.checked)
+      if (!ids.includes(id)) this.checked.delete(id);
+    if (this.list.dataset.ids !== ids.join("|")) {
+      this.list.dataset.ids = ids.join("|");
+      this.list.replaceChildren();
+      const legend = document.createElement("legend");
+      legend.textContent = "Nodes (up to four)";
+      this.list.append(legend);
+      for (const id of ids) {
+        const label = document.createElement("label"),
+          box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = id;
+        box.checked = this.checked.has(id);
+        box.onchange = () => {
+          if (box.checked) this.checked.add(id);
+          else this.checked.delete(id);
+          this.configure();
+          void this.refresh();
+        };
+        label.append(box, id);
+        this.list.append(label);
+      }
+    }
+    const selected = this.selectedNodes;
+    for (const input of this.list.querySelectorAll("input"))
+      input.disabled = !input.checked && selected.length >= maxNodes;
+    for (const id of this.colors.keys())
+      if (!selected.includes(id)) this.colors.delete(id);
+    for (const id of selected)
+      if (!this.colors.has(id)) {
+        const used = new Set(this.colors.values());
+        this.colors.set(
+          id,
+          [0, 1, 2, 3].find((i) => !used.has(i))!,
+        );
+      }
+  }
+  get seconds() {
+    return +this.range.value;
+  }
+  onRange?: () => void;
+
   private node: HTMLSelectElement;
   private field: HTMLSelectElement;
   private range: HTMLSelectElement;
@@ -45,7 +145,7 @@ export class HistoryChart {
   private time = 0;
   private until = 0;
   private full = 0;
-  private lastSeen = -1;
+  private lastSeen = "";
   private key = "";
   private lines: Line[] = [];
   private controller?: AbortController;
@@ -57,15 +157,29 @@ export class HistoryChart {
   ) {
     root.innerHTML = `<h2>${overview ? "Motion history" : "History"}</h2>
  <div class="line">
+ <button type="button" hidden>Compare nodes</button>
  <label>Node <select></select></label>
  <label>Measurement <select></select></label>
  <label>Range <select><option value="60">1 min</option><option value="300">5 min</option><option value="900" selected>15 min</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option></select></label>
  <label><input type="checkbox"> Log scale</label>
  <span class="exports"></span></div>
+ <fieldset hidden></fieldset>
  <div class="plot" tabindex="0" aria-label="Inspect chart with left and right arrow keys"></div>
  <div class="legend"></div><output></output>`;
     [this.node, this.field, this.range] = root.querySelectorAll("select");
     this.scale = root.querySelector("input")!;
+    this.toggle = root.querySelector("button")!;
+    this.list = root.querySelector("fieldset")!;
+    this.toggle.onclick = () => {
+      this.comparing = !this.comparing;
+      if (this.comparing && !this.checked.size) {
+        this.checked.add(this.node.value);
+        const other = this.stations.find((s) => s.node !== this.node.value);
+        if (other) this.checked.add(other.node);
+      }
+      this.configure();
+      void this.refresh();
+    };
     this.plot = root.querySelector(".plot")!;
     this.status = root.querySelector(".legend")!;
     this.inspect = root.querySelector("output")!;
@@ -73,7 +187,10 @@ export class HistoryChart {
     this.node.onchange =
       this.field.onchange =
       this.range.onchange =
-        () => this.refresh();
+        () => {
+          this.onRange?.();
+          void this.refresh();
+        };
     this.scale.onchange = () => this.draw();
     new ResizeObserver(() => {
       if (this.plot.clientWidth && this.lines.length) this.draw();
@@ -98,6 +215,7 @@ export class HistoryChart {
       stations.map((n) => [n.node, n.node]),
     );
     this.node.parentElement!.hidden = !this.overview || stations.length === 1;
+    if (this.overview) this.configure();
     choices(
       this.field,
       this.fields.map(([v, name]) => [v, name]),
@@ -113,7 +231,8 @@ export class HistoryChart {
   private async refresh() {
     const field = this.field.value,
       node = this.node.value;
-    const key = [node, field, this.span].join("/");
+    const ids = this.selectedNodes;
+    const key = [this.comparing, ...ids, field, this.span].join("/");
     const names = field === "motion" ? ["peak_g", "rms_g"] : [field];
     this.scale.parentElement!.hidden = this.selected[2] !== "g";
     if (key !== this.key) {
@@ -126,15 +245,24 @@ export class HistoryChart {
       this.plot.textContent = "Loading history…";
       this.inspect.textContent = this.status.textContent = "";
     }
+    if (!ids.length) {
+      this.plot.textContent = "Select a node to compare.";
+      return;
+    }
     const to = this.time + 1,
       from = to - this.span,
       width = Math.ceil(this.span / 500);
-    const latest = this.stations.find((n) => n.node === node)?.latest;
-    const reading =
-      field === "motion"
-        ? latest?.MOT
-        : Object.values(latest ?? {}).find((r) => field in r.data);
-    const seen = reading?.seen ?? 0;
+    const seen = ids
+      .map((id) => {
+        const latest = this.stations.find((s) => s.node === id)?.latest;
+        return (
+          (field === "motion"
+            ? latest?.MOT
+            : Object.values(latest ?? {}).find((r) => field in r.data)
+          )?.seen ?? 0
+        );
+      })
+      .join("/");
     const exports = this.root.querySelector<HTMLElement>(".exports")!;
     if (!this.overview) {
       if (exports.childElementCount !== names.length)
@@ -181,31 +309,47 @@ export class HistoryChart {
     const timer = setTimeout(() => controller.abort(), 22000);
     try {
       const lines = await Promise.all(
-        names.map(async (name) => {
-          const response = await fetch(
-            "/api/v1/history?" +
-              new URLSearchParams({
-                node,
-                field: name,
-                width: String(width),
-                from: String(start),
-                to: String(to),
-                times: "1",
-              }),
-            { signal: controller.signal },
-          );
-          if (!response.ok) throw Error();
-          const values: Bucket[] = await response.json();
-          const previous =
-            this.lines.find((l) => l.field === name)?.values ?? [];
-          return {
-            field: name,
-            values: [
-              ...previous.filter((b) => b.at < start && b.end >= from),
-              ...values,
-            ],
-          };
-        }),
+        ids.flatMap((node, index) =>
+          names.map(async (name) => {
+            const previous = this.lines.find(
+              (l) => l.field === name && l.node === node,
+            );
+            if (
+              !reload &&
+              previous &&
+              this.lastSeen.split("/")[index] === seen.split("/")[index]
+            ) {
+              return {
+                ...previous,
+                values: previous.values.filter((b) => b.end >= from),
+              };
+            }
+            const response = await fetch(
+              "/api/v1/history?" +
+                new URLSearchParams({
+                  node,
+                  field: name,
+                  width: String(width),
+                  from: String(start),
+                  to: String(to),
+                  times: "1",
+                }),
+              { signal: controller.signal },
+            );
+            if (!response.ok) throw Error();
+            const values: Bucket[] = await response.json();
+            return {
+              node,
+              field: name,
+              values: [
+                ...(previous?.values ?? []).filter(
+                  (b) => b.at < start && b.end >= from,
+                ),
+                ...values,
+              ],
+            };
+          }),
+        ),
       );
       if (controller !== this.controller) return;
       this.lines = lines;
@@ -216,7 +360,7 @@ export class HistoryChart {
     } catch {
       controller.abort();
       if (this.controller === controller) {
-        this.lastSeen = -1;
+        this.lastSeen = "";
         this.status.textContent =
           "History unavailable. Any displayed chart is stale.";
         if (!this.lines.length) this.plot.textContent = "";
@@ -228,7 +372,21 @@ export class HistoryChart {
   }
   private draw() {
     if (!this.lines.length || !this.plot.clientWidth) return;
-    const primary = this.lines[0].values;
+    const primary = this.comparing
+      ? this.lines.flatMap((l) => l.values)
+      : this.lines[0].values;
+    const compared = this.comparing;
+    const origin = (line: Line) =>
+      this.stations.find((s) => s.node === line.node)?.source === "gateway"
+        ? "gateway receipt"
+        : "sample time";
+    const color = (line: Line) =>
+      compared
+        ? "series" + this.colors.get(line.node)
+        : line.field === "rms_g"
+          ? "rms"
+          : "peak";
+    const top = compared ? 24 * this.lines.length + 6 : 32;
     const points = this.lines.flatMap((l) =>
       l.values.flatMap((b) =>
         b.low === null || b.high === null ? [] : [b.low, b.high],
@@ -239,14 +397,14 @@ export class HistoryChart {
     const event =
       unit === "g" ||
       (unit === "°" && ["roll_deg", "pitch_deg"].includes(this.field.value));
-    const totals =
+    const totals = (buckets: Bucket[]) =>
       count(
-        primary.reduce((s, b) => s + b.impacts, 0),
+        buckets.reduce((s, b) => s + b.impacts, 0),
         "impact",
       ) +
       " · " +
       count(
-        primary.reduce((s, b) => s + b.vibrations, 0),
+        buckets.reduce((s, b) => s + b.vibrations, 0),
         "vibration start",
       );
     if (!points.length) {
@@ -254,7 +412,11 @@ export class HistoryChart {
         ? "No valid measurements in this range."
         : "No historical data in this range.";
       this.inspect.textContent = "";
-      this.status.textContent = primary.length && event ? totals : "";
+      this.status.textContent = primary.length && event ? totals(primary) : "";
+      this.plot.onpointerdown =
+        this.plot.onpointermove =
+        this.plot.onkeydown =
+          null;
       return;
     }
     const W = this.plot.clientWidth,
@@ -269,9 +431,16 @@ export class HistoryChart {
       span = max - min || 1;
     const from = this.until - this.span;
     const x = (t: number) => L + (R - L) * Math.max(0, (t - from) / this.span);
-    const y = (v: number) => H - 40 - ((transform(v) - min) / span) * (H - 72);
+    const y = (v: number) =>
+      H - 40 - ((transform(v) - min) / span) * (H - 40 - top);
     const parts: string[] = [];
-    const ticks = W < 500 ? 2 : 5;
+    const fmt = axis(from, this.until);
+    const ticks =
+      W < 500
+        ? new Date(from).toDateString() === new Date(this.until).toDateString()
+          ? 2
+          : 1
+        : 5;
     const digits = Math.min(
       7,
       Math.max(precision, Math.ceil(-Math.log10((high - low || 1) / 4))),
@@ -284,64 +453,87 @@ export class HistoryChart {
     }
     for (let i = 0; i <= ticks; i++) {
       const t = from + (i * this.span) / ticks;
-      const time = new Date(t).toLocaleString(
-        undefined,
-        this.span > 86400000
-          ? { month: "short", day: "numeric" }
-          : {
-              hour: "numeric",
-              minute: "2-digit",
-              second: this.span === 60000 ? "2-digit" : undefined,
-            },
-      );
+      const time = fmt.format(t);
       parts.push(
         `<text x="${x(t)}" y="250" text-anchor="${i === ticks ? "end" : i ? "middle" : "start"}">${time}</text>`,
       );
     }
     const info = new Map<number, string[]>();
-    const add = (t: number, value: string) => {
-      if (t >= from) info.set(t, [...(info.get(t) ?? []), value]);
+    const add = (t: number, v: string) => {
+      if (t >= from) info.set(t, [...(info.get(t) ?? []), v]);
     };
-    for (const line of this.lines) {
-      const rms = line.field === "rms_g";
-      const name = rms
-        ? "RMS"
-        : line.field === "peak_g"
-          ? "Peak"
-          : this.selected[1].split(" (")[0];
-      let path = "";
-      for (const b of line.values) {
-        if (b.low == null || b.high == null) continue;
-        const a = b.low_at ?? b.end,
-          z = b.high_at ?? b.end;
-        add(a, name + " " + b.low + " " + unit);
-        if (z !== a) add(z, name + " " + b.high + " " + unit);
-        // Each sample or range stands alone. Never join neighboring buckets.
-        if (a >= from) path += `M${x(a)} ${y(b.low)}v0.25`;
-        if (z !== a && z >= from) path += `M${x(z)} ${y(b.high)}v0.25`;
-      }
-      parts.push(
-        `<path class="${rms ? "rms" : "peak"}" stroke-width="2.6" stroke-linecap="round" d="${path}"/>`,
+    const series = this.lines.map((line, index) => {
+      const n = this.stations.find((s) => s.node === line.node);
+      const kind = event
+        ? "MOT"
+        : unit === "%" && line.field === "battery_pct"
+          ? "HEALTH"
+          : [
+                "latitude_deg",
+                "longitude_deg",
+                "altitude_m",
+                "horizontal_accuracy_m",
+              ].includes(line.field)
+            ? "POS"
+            : "ENV";
+      const ttl = n?.latest[kind]?.ttl_ms ?? (kind === "MOT" ? 5000 : 15000);
+      const gap = Math.max(
+        2.5 * Math.ceil(this.span / 500),
+        kind === "MOT" ? 2500 : ttl,
       );
-    }
-    if (event)
-      for (const b of primary) {
-        if (b.impact_at != null) {
-          const t = b.impact_at;
-          add(t, count(b.impacts, "impact") + " observed in bucket");
-          parts.push(`<circle cx="${x(t)}" cy="7" r="3.5"/>`);
-        }
-        if (b.vibration_at != null) {
-          const t = b.vibration_at;
-          add(
-            t,
-            count(b.vibrations, "vibration start") + " observed in bucket",
-          );
-          parts.push(`<path class="vibration" d="M${x(t)} 12l5 9h-10Z"/>`);
+      const data = samples(line, from, gap);
+      const name = compared
+        ? line.node
+        : line.field === "rms_g"
+          ? "RMS"
+          : line.field === "peak_g"
+            ? "Peak"
+            : this.selected[1].split(" (")[0];
+      let path = "";
+      data.forEach((p, i) => {
+        const X = x(p.at),
+          Y = y(p.value);
+        path += p.split
+          ? "M" + X + " " + Y
+          : line.field === "battery_pct"
+            ? "H" + X + "V" + Y
+            : "L" + X + " " + Y;
+        if (p.split && (!data[i + 1] || data[i + 1].split)) path += "v0.25";
+        add(p.at, name + " " + p.value + " " + unit);
+      });
+      parts.push(
+        `<path class="${color(line)}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" d="${path}"/>`,
+      );
+      if (event && (compared || !index)) {
+        const row = compared ? 7 + index * 24 : 7;
+        for (const b of line.values) {
+          const mark = (
+            time: number | undefined,
+            vib: boolean,
+            num: number,
+          ) => {
+            if (time == null || time < from) return;
+            const text =
+              line.node +
+              " · " +
+              count(num, vib ? "vibration start" : "impact") +
+              " observed in bucket";
+            add(time, text);
+            const cy = vib ? row + 10 : row;
+            const cls = compared ? color(line) : vib ? "vibration" : "impact";
+            const shape = vib
+              ? `<path class="${cls}" d="M${x(time)} ${cy - 5}l5 9h-10Z"><title>${text}</title></path>`
+              : `<circle class="${cls}" cx="${x(time)}" cy="${cy}" r="3.5"><title>${text}</title></circle>`;
+            parts.push(shape);
+          };
+          mark(b.impact_at, false, b.impacts);
+          mark(b.vibration_at, true, b.vibrations);
         }
       }
+      return { name, line, data, gap };
+    });
     const desc =
-      this.node.value +
+      (compared ? this.selected[1] : this.node.value) +
       " · " +
       low.toFixed(precision) +
       " to " +
@@ -349,20 +541,28 @@ export class HistoryChart {
       " " +
       unit;
     this.plot.innerHTML = `<svg role="img" aria-label="${desc}" viewBox="0 0 ${W} ${H}">${parts.join("")}<line class="cursor" y1="0" y2="224" visibility="hidden"/></svg>`;
-    const legends =
-      this.lines.length === 2
-        ? '<b class="peakLabel">Peak</b> · <b class="rmsLabel">RMS</b> · '
-        : "";
+    const legend = series
+      .map(
+        ({ name, line, data }) =>
+          `<b class="${color(line)}">${name}</b>${compared ? " (" + origin(line) + ") · " + totals(line.values) : ""}${data.length ? "" : " — no readings"}`,
+      )
+      .join(" · ");
     this.status.innerHTML =
-      legends +
+      legend +
+      " · " +
       desc +
+      " · " +
+      zone +
       (event
-        ? ' · <span class="impactLabel">● Impact</span> · <span class="vibrationLabel">▲ Vibration start</span> · ' +
-          totals
+        ? " · ● Impact · ▲ Vibration start" +
+          (compared ? "" : " · " + totals(primary))
         : "") +
       (log ? " · Log scale, 0.001 g offset" : "") +
       (primary.some((b) => b.suspect)
         ? " · Includes receipt-time estimates"
+        : "") +
+      (compared
+        ? "<small>Observation clocks differ. Markers follow the node order above.</small>"
         : "");
     const times = [...info.keys()].sort((a, b) => a - b);
     const display = (at: number) => {
@@ -371,7 +571,29 @@ export class HistoryChart {
       cursor.setAttribute("visibility", "visible");
       cursor.setAttribute("x1", String(x(at)));
       cursor.setAttribute("x2", String(x(at)));
-      this.inspect.textContent = exact(at) + " · " + info.get(at)!.join(" · ");
+      const readings = [...info.get(at)!];
+      for (const { name, data, gap } of series) {
+        if (!compared || data.some((p) => p.at === at)) continue;
+        const nearest = data.reduce<Point | undefined>(
+          (a, b) => (!a || Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a),
+          undefined,
+        );
+        const delta = nearest ? nearest.at - at : Infinity;
+        readings.push(
+          name +
+            " " +
+            (nearest && Math.abs(delta) <= gap / 2
+              ? nearest.value +
+                " " +
+                unit +
+                " (" +
+                (delta > 0 ? "+" : "") +
+                delta +
+                " ms)"
+              : "— no reading"),
+        );
+      }
+      this.inspect.textContent = local(at) + " · " + readings.join(" · ");
     };
     const clear = () => {
       this.cursor = undefined;

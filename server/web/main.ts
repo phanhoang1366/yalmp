@@ -1,6 +1,9 @@
 import { HistoryChart } from "./chart";
+import { local } from "./time";
+import { Geography, type Provider } from "./geography";
 import { diagnostics, duration } from "./diagnostics";
 export type Reading = {
+  ttl_ms: number;
   seen: number;
   mode: string;
   gateway: string;
@@ -13,6 +16,7 @@ export type Reading = {
   data: Record<string, unknown>;
 };
 export type Station = {
+  installation?: [number, number];
   node: string;
   site: string;
   state: string;
@@ -22,7 +26,7 @@ export type Station = {
   meta?: { capabilities?: Record<string, boolean> };
   latest: Record<string, Reading>;
 };
-type Stats = Record<string, number> & { mqtt: boolean };
+type Stats = Record<string, number> & { mqtt: boolean; maps: Provider };
 type MotionEvent = {
   node: string;
   at: number;
@@ -51,6 +55,8 @@ const select = (id: string) => el(id) as HTMLSelectElement;
 const station = select("station");
 const overviewChart = new HistoryChart(el("overviewChart"), true);
 const detailChart = new HistoryChart(el("history"), false);
+const geography = new Geography();
+detailChart.onRange = () => geography.range(detailChart.seconds);
 const escapeText = (s: unknown) =>
   String(s)
     .replaceAll("&", "&amp;")
@@ -58,14 +64,13 @@ const escapeText = (s: unknown) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const warn = (s: string) => '<span class="warn">' + escapeText(s) + "</span>";
-const when = (at: number | null) =>
-  at ? new Date(at).toLocaleString() : "Never";
+const when = (at: number | null) => (at ? local(at) : "Never");
 let receivedAt = Date.now();
 const absolute = new Set<number>();
 function age(at: number | null) {
   if (!at || !stats) return "Never";
   const elapsed = stats.now + Date.now() - receivedAt - at;
-  const stamp = new Date(at).toLocaleString();
+  const stamp = local(at);
   const relative =
     elapsed < 0 ? "Clock ahead" : duration(elapsed / 1000) + " ago";
   return `<button type="button" class="age" data-time="${at}" title="${stamp}" aria-label="${relative}, ${stamp}">${absolute.has(at) ? stamp : relative}</button>`;
@@ -265,6 +270,7 @@ function render() {
       : "";
   warning.hidden = !warning.textContent;
   if (!stats) return;
+  geography.update(view, nodes, stats.maps, stats.now, failed || !stats.mqtt);
   const focused = document.activeElement as HTMLElement;
   const timeFocus = focused.dataset?.time;
   const restoreAge = () => {
@@ -348,6 +354,7 @@ function render() {
     const target = location.hash.split("/")[1];
     if (nodes.some((n) => n.node === target)) station.value = target;
     const n = nodes.find((n) => n.node === station.value);
+    geography.details(n);
     const keys = n ? available(n) : [];
     detailChart.update(
       n ? [n] : [],

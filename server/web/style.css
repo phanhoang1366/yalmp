@@ -240,21 +240,114 @@ pre {
   overflow: auto;
   max-height: 28rem;
 }
-svg {
+.plot svg {
   display: block;
   width: 100%;
   color: var(--accent);
 }
-svg text {
+.plot svg text {
   font: 12px system-ui;
   fill: var(--muted);
 }
-svg line {
+.plot svg line {
   stroke: var(--line);
 }
-svg circle {
+.plot .impact {
   fill: var(--warn);
 }
+.legend .peak {
+  color: var(--accent);
+}
+.legend .rms {
+  color: var(--ink);
+}
+.series0 {
+  --series: var(--accent);
+}
+.series1 {
+  --series: #aa4300;
+}
+.series2 {
+  --series: #2653a5;
+}
+.series3 {
+  --series: #943065;
+}
+@media (prefers-color-scheme: dark) {
+  .series1 {
+    --series: #ffae77;
+  }
+  .series2 {
+    --series: #90bfff;
+  }
+  .series3 {
+    --series: #f6a8cf;
+  }
+}
+.legend b[class^="series"] {
+  color: var(--series);
+}
+.plot path[class^="series"][fill="none"] {
+  stroke: var(--series);
+}
+.plot circle[class^="series"],
+.plot path[class^="series"]:not([fill]) {
+  fill: var(--series);
+}
+button:not(.age) {
+  font: inherit;
+  color: var(--accent);
+  background: var(--paper);
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  padding: 0.42rem 0.7rem;
+  cursor: pointer;
+}
+button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--paper);
+}
+fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  border: 0;
+  padding: 0;
+  margin: 0 0 0.75rem;
+}
+fieldset label {
+  overflow-wrap: anywhere;
+}
+legend {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.map {
+  height: clamp(290px, 50vh, 490px);
+  isolation: isolate;
+  color-scheme: light;
+}
+.map .leaflet-tooltip a {
+  color: #004f48;
+}
+.map .leaflet-control-attribution {
+  white-space: normal;
+}
+.map .leaflet-tooltip {
+  width: max-content;
+  max-width: 220px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mapLinks {
+  display: flex;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+  margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 760px) {
   header div {
     gap: 0.35rem;

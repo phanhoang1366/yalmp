@@ -26,6 +26,7 @@ type stats struct {
 	start                                                                                                                 time.Time
 }
 type app struct {
+	locations mapSettings
 	intervals map[string]cadence
 	db        *store
 	stats
@@ -195,6 +196,10 @@ func main() {
 		if !nodeID.MatchString(node) || c.Env < 0 || c.Env > 86400 || c.Health < 0 || c.Health > 86400 || c.Position != nil && (*c.Position < 0 || *c.Position > 86400) {
 			log.Fatal("invalid SW_INTERVALS")
 		}
+	}
+	a.locations, e = readMaps()
+	if e != nil {
+		log.Fatal(e)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

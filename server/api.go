@@ -19,6 +19,7 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/nodes", a.nodes)
 	mux.HandleFunc("GET /api/v1/events", a.events)
 	mux.HandleFunc("GET /api/v1/history", a.history)
+	mux.HandleFunc("GET /api/v1/track", a.track)
 	mux.HandleFunc("GET /api/v1/export.csv", a.history)
 	mux.Handle("GET /", assets())
 	slots := make(chan struct{}, 12)
@@ -61,6 +62,7 @@ func (a *app) system(w http.ResponseWriter, r *http.Request) {
 		"topic_errors": a.mismatch.Load(), "queue": len(a.queue), "capacity": cap(a.queue),
 		"rejected": a.rejected.Load(), "database_bytes": size, "write_failures": a.failures.Load(),
 		"uptime_s": int64(uptime),
+		"maps":     a.locations,
 	}, nil)
 }
 func query(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]object, error) {
@@ -133,6 +135,9 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		applyFreshness(n, latest, t, a.intervals[str(n["node"])])
+		if point, ok := a.locations.fixed[str(n["node"])]; ok {
+			n["installation"] = point
+		}
 	}
 	reply(w, list, nil)
 }

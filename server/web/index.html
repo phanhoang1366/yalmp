@@ -20,14 +20,15 @@
     <main class="wrap">
       <p id="warning" role="alert" hidden></p>
       <section id="overview">
-        <h1>Nodes</h1>
+        <div class="line">
+          <h1>Nodes</h1>
+          <button type="button" id="inventorySwitch" hidden>Map</button>
+        </div>
+        <div id="mapInventory" hidden></div>
         <div id="nodes">Loading readings…</div>
         <div id="overviewChart"></div>
         <h2>Recent motion events</h2>
-        <small
-          >Times show when counters changed in the observations. Events may have
-          occurred earlier.</small
-        >
+        <small>Observation times may differ from event times.</small>
         <div id="events">Loading events…</div>
       </section>
       <section id="node" hidden>
@@ -40,6 +41,7 @@
         </div>
         <div id="current"></div>
         <div id="history"></div>
+        <div id="location" hidden></div>
         <div id="diagnostics"></div>
       </section>
       <section id="system" hidden>

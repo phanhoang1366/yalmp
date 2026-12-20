@@ -40,4 +40,42 @@ func TestGenerateDemo(t *testing.T) {
 		s.stamp = time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano)
 		put(t, db, s)
 	}
+	// Two observation clocks, different cadences and a deliberate outage.
+	for _, source := range []string{"gateway_motion", "ios_motion"} {
+		s := fixture(t, source)
+		for i := 0; i < 180; i++ {
+			if i > 80 && i < 100 || s.source == "gateway" && i%2 == 1 {
+				continue
+			}
+			ms := at - int64(210-i)*1000
+			if s.source == "gateway" {
+				ms += 230
+			}
+			hit := i == 130
+			peak := 0.01 + float64(i%8)/1000
+			if hit {
+				peak = 1.5
+			}
+			_, e = db.writer.Exec(`INSERT INTO readings(node,kind,session,stamp,basis,at,seen,suspect,data,impacts)
+			 VALUES(?,'MOT','shared',?,?,?,?,0,json_object('peak_g',?,'rms_g',0.009,'roll_deg',1.2,'pitch_deg',0.2,'valid',json('true')),?)`, s.node, time.UnixMilli(ms).UTC().Format(time.RFC3339Nano), s.basis, ms, ms, peak, hit)
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	for i := 0; i < 24; i++ {
+		if i > 8 && i < 15 {
+			continue
+		}
+		s := fixture(t, "ios_position")
+		s.mode = "portable"
+		s.at = at - int64(24-i)*5000
+		s.seen = s.at
+		s.stamp = time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano)
+		_, e = db.writer.Exec(`INSERT INTO readings(node,kind,session,mode,stamp,basis,at,seen,suspect,data)
+		VALUES(?,'POS',?,?,?,?,?,?,0,json_object('latitude_deg',?,'longitude_deg',?,'horizontal_accuracy_m',8,'altitude_m',12.5,'valid',json('true'),'fix_at',?))`, s.node, s.session, s.mode, s.stamp, s.basis, s.at, s.seen, 0.002+float64(i)*0.00003, 0.003+float64(i)*0.00002, s.stamp)
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
 }

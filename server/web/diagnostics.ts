@@ -1,4 +1,5 @@
 import type { Station } from "./main";
+import { local } from "./time";
 export function duration(seconds: number) {
   let s = Math.floor(seconds);
   const bits = [];
@@ -165,8 +166,8 @@ export function diagnostics(root: HTMLElement, n: Station) {
       latest?.tick == null ? undefined : latest.tick / 1000,
       "s",
     ],
-    ["Diagnostics measured", latest && new Date(latest.at).toLocaleString()],
-    ["Diagnostics received", latest && new Date(latest.seen).toLocaleString()],
+    ["Diagnostics measured", latest && local(latest.at)],
+    ["Diagnostics received", latest && local(latest.seen)],
   ]);
   section(
     "Raw diagnostics",
