@@ -1,0 +1,32 @@
+name: Shared protocol contracts
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &contract_paths
+      - common/**
+      - Core/Src/ssp.c
+      - Core/Inc/ssp.h
+      - Core/Inc/sensor_types.h
+      - landslided/**
+      - .github/workflows/contracts.yml
+  push:
+    paths: *contract_paths
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -B common/mqtt_subscriber.py --fixtures
+      - run: python -B -m unittest discover -s common/tests -v
+      - run: python -B -m unittest discover -s tests -v
+        working-directory: landslided
+        env:
+          PYTHONPATH: vendor
