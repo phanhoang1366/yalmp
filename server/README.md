@@ -1,0 +1,74 @@
+# SlopeWatch history
+
+One Go service subscribes to [MQTT v1](../common/mqtt-v1.md), stores history in SQLite and serves a read-only API. The dashboard build adds the web assets. Both builds embed the same migrations. Run **one** instance against a database and give it a unique MQTT client ID. The [protocol audit](../docs/protocol-audit.md) explains the publisher clocks and limits.
+
+## Build and verify
+
+Use Go 1.25 or later. For the dashboard use Node 22.12+ and npm. Run these commands in `server/`.
+
+```sh
+go test ./...
+go vet ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o slopewatch-collector .
+npm ci --prefix web
+npm run build --prefix web
+go test -tags dashboard ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags dashboard -o slopewatch .
+```
+
+PowerShell equivalents for the embedded build follow. Build web assets first with the npm commands above. Use a fresh shell for host tests after cross-compiling.
+
+```powershell
+$env:CGO_ENABLED="0"
+$env:GOOS="linux"
+$env:GOARCH="arm64"
+go build -tags dashboard -o slopewatch .
+```
+
+The collector build serves only `/api/v1/`. Install either binary as `/usr/local/bin/slopewatch`. Replace the collector with the embedded build to enable the dashboard without converting the database.
+
+## Local development
+
+Use a new synthetic database and an unreachable loopback broker for isolated UI testing. The generator runs only when explicitly enabled and refuses an existing path. These examples use a POSIX shell.
+
+```sh
+SW_DEMO=demo.db go test -count=1 -run '^TestGenerateDemo$' .
+SW_DB=demo.db SW_BROKER=tcp://127.0.0.1:1 go run .
+# In another shell
+npm run dev --prefix web
+```
+
+Vite proxies API requests to 127.0.0.1:8080. To inspect the embedded build use `go run -tags dashboard .` with the same environment and `SW_LISTEN=127.0.0.1:18081`. Run `node web/check.mjs` with Chrome installed. It exercises loading, stale, disconnected, error and empty states at 1200 and 375 px and writes screenshots to the system temporary directory. Regenerate a fresh demo under a new name if the samples have aged beyond the initial chart range. Never point the browser test at real telemetry.
+
+`SW_LOAD=1 go test -count=1 -run TestHistoryLoad -v .` creates one million 1 Hz synthetic motion rows in a temporary SQLite database, then queries 15 minutes and seven days during 10 Hz diagnostic writes. Allow at least 1 GiB of free scratch space. The seed uses direct SQL and omits identity records. Its size and speed cannot predict production storage or MQTT throughput. At 250,000 observations/day, 30 days means about 7.5 million readings plus indexes, identities, WAL and backups. Measure actual growth and free space on the target.
+
+## Operate on Ubuntu ARM64
+
+1. Configure a dedicated broker reader with subscribe access to the four [v1 filters](../common/mqtt-v1.md). Restrict publishers to their own node IDs. Use unique station IDs across sites. Enforce payload and connection limits at the broker. The application checks a 32 KiB payload limit after delivery to the client library.
+2. Install the chosen binary with mode 0755. Copy [the environment template](deploy/slopewatch.env.example) to `/etc/slopewatch/slopewatch.env`, owned by root with mode 0600. Set the broker hostname, credentials and client ID there. Use the full topic prefix ending in `nodes` without a trailing slash. The default broker is `ssl://localhost:8883`. TLS verifies host and system roots, or a PEM bundle at SW_CA if set. Make the CA readable by the dynamic service user. Use `tcp://` only for isolated local tests. SW_DAYS accepts 1–3650 and defaults to 30. The default database outside systemd is `./slopewatch.db`.
+3. Install [the unit](deploy/slopewatch.service) in `/etc/systemd/system/`. Run `sudo systemctl daemon-reload` and `sudo systemctl enable --now slopewatch`. The unit creates a private state directory. Check `journalctl -u slopewatch` and `curl -fsS http://127.0.0.1:8080/api/v1/system`. Verify MQTT is connected, stored increases and rejects, conflicts and write failures stay low.
+4. Keep the listener on loopback. There is **no application authentication**. The API, dashboard, CSV, database and backups may expose position history. Use a dedicated HTTPS virtual host with restricted access. Adapt [the Nginx example](deploy/nginx.conf) to existing certificates and an operator-managed password file readable by Nginx. Protect every path, including assets and API. Run `sudo nginx -t` before reloading. Verify anonymous requests receive 401 and authenticated requests succeed. Limit administrative access, proxy logs and backup retention. Revoking a phone's publication consent stops future publication only.
+5. For upgrades, stop the service, save the old executable and a consistent backup of the state directory including any WAL files, then install the new binary. Run daemon-reload for unit changes, start and verify health, inventory and history. Startup migrates by SQLite user_version in a transaction and refuses a newer schema. To roll back across schema changes, stop and restore both binary and matching backup. Account for any observations received after the backup.
+
+## Delivery, ordering and retention
+
+* MQTT 3.1.1 uses clean sessions, QoS 1 subscriptions and 1–60 s exponential reconnect delays. Connection health requires successful subscription. Paho automatically acknowledges delivery after the ordered callback validates and attempts nonblocking admission. **PUBACK can precede commit**, including rejection on overload. A disconnect, process crash, full queue or failed write can lose data. Broker downtime leaves the HTTP service available. QoS 0 publications remain best effort.
+* A 512-record queue feeds a single writer. Transactions flush every 250 ms or 64 records. Shutdown disconnects and drains accepted work. Failed batches roll back and count as rejected. SQLite uses WAL with up to three query-only readers. The service limits concurrent HTTP requests to 12. Diagnostics count process-lifetime activity. Database bytes include the WAL.
+* Durable identities use node and record ID. Other sequenced readings use node, session and decimal sequence, including the full phone UInt64 range. The gateway sequence can cross zero. Reuse within one retained session after a complete counter cycle is treated as a collision. Canonically sorted JSON digests ignore key order and whitespace but distinguish different numeric spellings. Source or site changes on a known ID and identity mismatches are isolated as node, time and digest. Correct conflicting publisher assignments before reuse. Timer HEALTH has no stable identity and is stored per delivery. Controls replace independently on observation.
+* Source milliseconds order history and current values. Gateway receive time approximates capture. Phone POS requires matching fix and measurement times. Dates before 2000 or over five seconds ahead, large phone clock disagreements against same-kind uptime (30 seconds, excluding fixes), and backward ticks with later dates use labeled receipt fallback and cannot advance current data. Session changes have no globally reliable order under clock error. Matching recent diagnostics are required for current status. A retained online message alone never establishes freshness. Motion expires after 4 s, gateway environment and HB after 15 s, pressure after 5 s and fixes and HEALTH after 30 s. Sensor fault flags and offline status can override these limits. Thresholds describe the default publishers.
+* Valid motion snapshots sharing a session and extended tick contribute once. Uptime is extended by nearest signed modular difference, ambiguous for gaps beyond half a uint32 cycle. Invalid windows preserve quality. Counter deltas use valid capture order, establish a baseline each session, handle wrap and ignore backward half-range changes. Late inserts recompute the next valid delta. Without counters, impact flags and observed vibration starts are candidates. An event time indicates when a change was observed. A gap can hide actual onset and several counts. No incident grouping or alerts are inferred.
+* Every ten seconds, cleanup removes up to 2,000 expired rows per history, identity and conflict table. History and last-valid times use SW_DAYS. Old arrivals outside retention are counted and skipped. Identity digests survive for SW_DAYS + 7 days from receipt. Conflicts expire after 7 days. Node inventory and most recently observed controls persist. Readings keep selected envelope fields and the measurement or diagnostic object with typed generated columns. No full telemetry envelope archive is kept. SQLite reuses freed pages. Monitor filesystem space separately.
+
+## Read-only API v1
+
+GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherwise. Arrays can be empty. Error codes include 400 for invalid parameters, 413 for oversized exports and 503 for busy or unavailable reads. Database requests have a 20 s deadline. Reduce the range if downloads time out.
+
+| Path | Result |
+|---|---|
+| `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue and database bytes |
+| `nodes?after=ID` | Up to 100 nodes sorted by exact ID, exclusive cursor. Includes metadata and capabilities, status and observation times, last non-control receipt, diagnostic state, last_valid times and latest by kind with source stamp, basis, session, sequence, data and stale flag. Dashboard reads up to 1,000 nodes. |
+| `events` | Last 50 observed motion counter changes across nodes, newest first, with peak and counts |
+| `history?node=ID&field=peak_g&from=MS&to=MS` | One channel over [from,to), at most seven days. Up to 501 nonempty epoch-aligned buckets. Optional width in ms must be at least ceil(span/500) and at most seven days. Each bucket has start at, last observation end, low/high, missing and suspect counts, impacts and vibrations. Null extrema mean no valid value. |
+| `export.csv?node=ID&field=peak_g&from=MS&to=MS` | Same bounds, up to 650,000 unbucketed transmissions, including repeats. Empty cells preserve missing values. Treat identifiers and sequences as text when importing. |
+
+Fields are `rms_g`, `peak_g`, `roll_deg`, `pitch_deg`, `temperature_c`, `humidity_percent`, `rain_raw`, `soil_raw`, `pressure_hpa`, `latitude_deg`, `longitude_deg`, `altitude_m`, `horizontal_accuracy_m` and `battery_pct`. Raw fields are ADC counts. The dashboard displays local times and polls every three seconds, backing off to 30 seconds while hidden. Charts update the last minute plus overlapping buckets and reload the selected range every five minutes to incorporate older replay.

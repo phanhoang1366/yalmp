@@ -1,0 +1,6 @@
+*.db*
+/slopewatch*
+/web/node_modules/
+/web/dist/
+*.exe
+*.env

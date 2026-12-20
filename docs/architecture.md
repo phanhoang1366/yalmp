@@ -10,9 +10,9 @@ flowchart LR
     G -->|Live publications| B
     I[iPhone 6s / SlopeWatch] -->|Bounded RAM queue| B
     B --> S[Reference subscriber]
-    B -. planned .-> C[Go ingestion / Azure ARM64]
-    C -. planned .-> H[(SQLite history)]
-    H -. planned via API .-> U[TypeScript dashboard]
+    B --> C[Go ingestion / ARM64 target]
+    C --> H[(SQLite history)]
+    H -->|Read-only API| U[TypeScript dashboard]
 ```
 
 ## Acquisition boundaries
@@ -25,4 +25,4 @@ The phone acquires native motion and pressure on a serial queue. Raw and fused a
 
 ## Backend boundary
 
-The broker is the common integration point. Each node owns its ID and publication sequence. The gateway outbox belongs to one station and can discard old records. The planned backend needs its own history and receipt clock. On the 1 GiB VM, favor bounded admission, one SQLite writer, short batched transactions and indexed time-range reads. Measure memory, disk growth and replay lag before selecting retention. Separate latest state from historical rows so replay can fill gaps safely. See [ingestion decisions](protocol-audit.md).
+The broker is the common integration point. Each node owns its ID and publication sequence. The gateway outbox belongs to one station and can discard old records. The [server](../server/README.md) records its own receipt time, batches writes through one SQLite writer and uses bounded WAL readers. Source time orders current readings. Late captures can revise historical event deltas. See the [protocol audit](protocol-audit.md) for the limits of the source clocks and identities.

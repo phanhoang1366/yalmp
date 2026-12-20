@@ -1,0 +1,23 @@
+[Unit]
+Description=SlopeWatch history and dashboard
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=slopewatch
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/slopewatch
+EnvironmentFile=/etc/slopewatch/slopewatch.env
+ExecStart=/usr/local/bin/slopewatch
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+[Install]
+WantedBy=multi-user.target

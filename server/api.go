@@ -1,0 +1,308 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (a *app) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/system", a.system)
+	mux.HandleFunc("GET /api/v1/nodes", a.nodes)
+	mux.HandleFunc("GET /api/v1/events", a.events)
+	mux.HandleFunc("GET /api/v1/history", a.history)
+	mux.HandleFunc("GET /api/v1/export.csv", a.history)
+	mux.Handle("GET /", assets())
+	slots := make(chan struct{}, 12)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			http.Error(w, "busy", 503)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		mux.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+func reply(w http.ResponseWriter, v any, e error) {
+	if e != nil {
+		http.Error(w, "database unavailable", 503)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+func (a *app) system(w http.ResponseWriter, r *http.Request) {
+	var size int64
+	for _, ext := range []string{"", "-wal"} {
+		if f, e := os.Stat(a.db.path + ext); e == nil {
+			size += f.Size()
+		}
+	}
+	uptime := time.Since(a.start).Seconds()
+	reply(w, object{
+		"now": now(), "mqtt": a.online.Load(), "connection_errors": a.connectErrors.Load(),
+		"received": a.received.Load(), "messages_per_second": float64(a.received.Load()) / max(1, uptime),
+		"stored": a.stored.Load(), "duplicates": a.duplicates.Load(), "expired": a.expired.Load(),
+		"conflicts": a.conflicts.Load(), "malformed": a.malformed.Load(), "unsupported": a.unsupported.Load(),
+		"topic_errors": a.mismatch.Load(), "queue": len(a.queue), "capacity": cap(a.queue),
+		"rejected": a.rejected.Load(), "database_bytes": size, "write_failures": a.failures.Load(),
+		"uptime_s": int64(uptime),
+	}, nil)
+}
+func query(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]object, error) {
+	rows, e := tx.QueryContext(ctx, q, args...)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	cols, e := rows.Columns()
+	if e != nil {
+		return nil, e
+	}
+	out := []object{}
+	for rows.Next() {
+		values := make([]any, len(cols))
+		for i := range values {
+			values[i] = new(any)
+		}
+		if e = rows.Scan(values...); e != nil {
+			return nil, e
+		}
+		m := object{}
+		for i, k := range cols {
+			v := *values[i].(*any)
+			if v != nil && (k == "meta" || k == "status" || k == "data") {
+				v = json.RawMessage(str(v))
+			}
+			m[k] = v
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, e := a.db.reader.BeginTx(ctx, nil)
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	defer tx.Rollback()
+	list, e := query(ctx, tx, "SELECT * FROM nodes WHERE node>? ORDER BY node LIMIT 100", r.URL.Query().Get("after"))
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	t := now()
+	for _, n := range list {
+		latest := map[string]object{}
+		n["latest"] = latest
+		valid, e := query(ctx, tx, "SELECT field,at FROM last_valid WHERE node=?", n["node"])
+		if e != nil {
+			reply(w, nil, e)
+			return
+		}
+		last := object{}
+		for _, v := range valid {
+			last[str(v["field"])] = v["at"]
+		}
+		n["last_valid"] = last
+		for _, k := range []string{"HB", "HEALTH", "MOT", "ENV", "POS"} {
+			rows, e := query(ctx, tx, `SELECT at,seen,stamp,basis,session,gateway,mode,seq,tick,data,impacts,vibrations FROM readings
+ WHERE node=? AND kind=? AND suspect=0 AND repeated=0 ORDER BY at DESC, extended DESC, id DESC LIMIT 1`, n["node"], k)
+			if e != nil {
+				reply(w, nil, e)
+				return
+			}
+			if len(rows) > 0 {
+				latest[k] = rows[0]
+			}
+		}
+		diag := latest["HEALTH"]
+		if hb := latest["HB"]; hb != nil && (diag == nil || hb["at"].(int64) > diag["at"].(int64)) {
+			diag = hb
+		}
+		var status struct{ Online bool }
+		if raw, ok := n["status"].(json.RawMessage); ok {
+			json.Unmarshal(raw, &status)
+		}
+		state := "Unknown"
+		if n["status"] != nil && !status.Online {
+			state = "Disconnected"
+		} else if diag != nil {
+			state = "Stale"
+			if age := t - diag["at"].(int64); age >= 0 && age <= 30000 {
+				state = "Reporting"
+			}
+		} else if n["last_seen"] != nil {
+			state = "Unverified"
+		}
+		n["state"] = state
+		var health object
+		if diag != nil {
+			json.Unmarshal(diag["data"].(json.RawMessage), &health)
+			if inner, ok := health["health"].(object); ok {
+				health = inner
+			}
+		}
+		for k, v := range latest {
+			ttl := map[string]int64{"MOT": 4000, "ENV": 15000, "POS": 30000, "HEALTH": 30000, "HB": 15000}[k]
+			if k == "ENV" && n["source"] == "ios" {
+				ttl = 5000
+			}
+			fault := (k == "MOT" || k == "ENV") && health["serial_connected"] == false ||
+				k == "MOT" && health["motion_stale"] == true || k == "ENV" && health["environment_stale"] == true
+			v["stale"] = fault || state != "Reporting" || diag["session"] != v["session"] || v["at"].(int64) > t || t-v["at"].(int64) > ttl
+		}
+	}
+	reply(w, list, nil)
+}
+func (a *app) events(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, e := a.db.reader.BeginTx(ctx, nil)
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	defer tx.Rollback()
+	rows, e := query(ctx, tx, "SELECT node,at,seen,impacts,vibrations,peak_g FROM readings WHERE impacts>0 OR vibrations>0 ORDER BY at DESC LIMIT 50")
+	reply(w, rows, e)
+}
+
+var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "battery_pct": "HEALTH"}
+
+type bucket struct {
+	At         int64    `json:"at"`
+	End        int64    `json:"end"`
+	Low        *float64 `json:"low"`
+	High       *float64 `json:"high"`
+	Impacts    int64    `json:"impacts"`
+	Vibrations int64    `json:"vibrations"`
+	Missing    int      `json:"missing"`
+	Suspect    int      `json:"suspect"`
+}
+
+func (a *app) history(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	node, field := q.Get("node"), q.Get("field")
+	from, e1 := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, e2 := strconv.ParseInt(q.Get("to"), 10, 64)
+	if !nodeID.MatchString(node) || channels[field] == "" || e1 != nil || e2 != nil || from < 0 || to <= from || to-from > 7*day {
+		http.Error(w, "invalid node, field or range", 400)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, ".csv") {
+		a.export(w, r, node, field, from, to)
+		return
+	}
+	width := (to - from + 499) / 500
+	if q.Has("width") {
+		v, e := strconv.ParseInt(q.Get("width"), 10, 64)
+		if e != nil || v < width || v > 7*day {
+			http.Error(w, "invalid width", 400)
+			return
+		}
+		width = v
+	}
+	// A bounded series of index range seeks avoids sorting a week of data
+	// and transferring every observation through database/sql.
+	tx, e := a.db.reader.BeginTx(r.Context(), nil)
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	defer tx.Rollback()
+	stmt, e := tx.PrepareContext(r.Context(), "SELECT max(at),min("+field+"),max("+field+"),sum(impacts),sum(vibrations),count(*)-count("+field+"),sum(suspect) FROM readings WHERE node=? AND kind=? AND at>=? AND at<? HAVING count(*)>0")
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	defer stmt.Close()
+	data := []bucket{}
+	for start := from / width * width; start < to; {
+		end := to
+		if to-start > width {
+			end = start + width
+		}
+		b := bucket{At: start}
+		e = stmt.QueryRowContext(r.Context(), node, channels[field], max(from, start), end).Scan(&b.End, &b.Low, &b.High, &b.Impacts, &b.Vibrations, &b.Missing, &b.Suspect)
+		if e == nil {
+			data = append(data, b)
+		} else if e != sql.ErrNoRows {
+			reply(w, nil, e)
+			return
+		}
+		start = end
+	}
+	reply(w, data, nil)
+}
+func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string, from, to int64) {
+	tx, e := a.db.reader.BeginTx(r.Context(), nil)
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	defer tx.Rollback()
+	const filter = " FROM readings WHERE node=? AND kind=? AND at>=? AND at<? ORDER BY at"
+	argsQuery := []any{node, channels[field], from, to}
+	var oversized bool
+	e = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1"+filter+" LIMIT 1 OFFSET 650000)", argsQuery...).Scan(&oversized)
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	if oversized {
+		http.Error(w, "select a shorter range", 413)
+		return
+	}
+	rows, e := tx.QueryContext(r.Context(), "SELECT at,stamp,basis,seen,session,gateway,seq,record,tick,suspect,"+field+",impacts,vibrations"+filter, argsQuery...)
+	if e != nil {
+		reply(w, nil, e)
+		return
+	}
+	defer rows.Close()
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("Content-Disposition", "attachment; filename=history.csv")
+	out := csv.NewWriter(w)
+	out.Write([]string{"at_ms", "source_utc", "basis", "seen_ms", "session", "gateway", "sequence", "record", "uptime_ms", "suspect", field, "impacts", "vibrations"})
+	var vals [13]any
+	var args [13]any
+	for i := range vals {
+		args[i] = &vals[i]
+	}
+	for rows.Next() {
+		if rows.Scan(args[:]...) != nil {
+			panic(http.ErrAbortHandler)
+		}
+		var row [13]string
+		for i, v := range vals {
+			if v != nil {
+				row[i] = fmt.Sprint(v)
+				if _, ok := v.(string); ok && strings.ContainsAny(row[i][:min(1, len(row[i]))], "=+-@\t\r\n") {
+					row[i] = "'" + row[i]
+				}
+			}
+		}
+		if out.Write(row[:]) != nil {
+			return
+		}
+	}
+	if rows.Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	out.Flush()
+}

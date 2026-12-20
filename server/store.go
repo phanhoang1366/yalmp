@@ -1,0 +1,260 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	_ "modernc.org/sqlite"
+	"time"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+const day = 86400000
+
+type store struct {
+	writer, reader *sql.DB
+	days           int
+	path           string
+}
+
+func openStore(path string, days int) (*store, error) {
+	dsn := path + "?_pragma=busy_timeout(4000)&_pragma=foreign_keys(1)&_pragma=cache_size(-4096)&_pragma=temp_store(FILE)"
+	w, e := sql.Open("sqlite", dsn)
+	if e != nil {
+		return nil, e
+	}
+	w.SetMaxOpenConns(1)
+	ok := false
+	defer func() {
+		if !ok {
+			w.Close()
+		}
+	}()
+	var mode string
+	if e = w.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode); e != nil || mode != "wal" {
+		return nil, fmt.Errorf("WAL unavailable: %v", e)
+	}
+	var version int
+	if e = w.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
+		return nil, e
+	}
+	if version > 1 {
+		return nil, errors.New("newer database version")
+	}
+	if version == 0 {
+		script, e := migrations.ReadFile("migrations/001.sql")
+		if e != nil {
+			return nil, e
+		}
+		tx, e := w.Begin()
+		if e != nil {
+			return nil, e
+		}
+		defer tx.Rollback()
+		if _, e = tx.Exec(string(script)); e != nil {
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			return nil, e
+		}
+	}
+	r, e := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	if e != nil {
+		return nil, e
+	}
+	r.SetMaxOpenConns(3)
+	ok = true
+	return &store{w, r, days, path}, nil
+}
+func (db *store) close() { db.reader.Close(); db.writer.Close() }
+func (db *store) prune(now int64) error {
+	if _, err := db.writer.Exec("DELETE FROM last_valid WHERE at<?", now-int64(db.days)*day); err != nil {
+		return err
+	}
+	for table, cut := range map[string]int64{"readings": now - int64(db.days)*day, "identities": now - int64(db.days+7)*day, "conflicts": now - 7*day} {
+		col := "seen"
+		if table == "readings" {
+			col = "at"
+		}
+		_, e := db.writer.Exec("DELETE FROM "+table+" WHERE rowid IN (SELECT rowid FROM "+table+" WHERE "+col+"<? LIMIT 2000)", cut)
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+type counts struct{ stored, duplicates, conflicts, expired int64 }
+
+func (db *store) batch(batch []sample) (c counts, e error) {
+	tx, e := db.writer.Begin()
+	if e != nil {
+		return c, e
+	}
+	defer tx.Rollback()
+	for _, s := range batch {
+		if e = db.save(tx, s, &c); e != nil {
+			return c, e
+		}
+	}
+	return c, tx.Commit()
+}
+func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
+	conflict := func() error {
+		c.conflicts++
+		_, e := tx.Exec("INSERT INTO conflicts VALUES(?,?,?)", s.node, s.seen, s.hash[:])
+		return e
+	}
+	res, e := tx.Exec(`INSERT INTO nodes(node,source,site) VALUES(?,?,?)
+ ON CONFLICT(node) DO UPDATE SET source=coalesce(nullif(source,''),excluded.source),site=coalesce(nullif(site,''),excluded.site)
+ WHERE (source='' OR excluded.source='' OR source=excluded.source) AND (site='' OR excluded.site='' OR site=excluded.site)`, s.node, s.source, s.site)
+	if e != nil {
+		return e
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return conflict()
+	}
+	if s.kind == "meta" || s.kind == "status" {
+		c.stored++
+		_, e = tx.Exec("UPDATE nodes SET "+s.kind+"=?, "+s.kind+"_seen=? WHERE node=?", s.data, s.seen, s.node)
+		return e
+	}
+	if s.key != "" {
+		key := sha256.Sum256([]byte(s.node + "/" + s.key))
+		res, e = tx.Exec("INSERT INTO identities VALUES(?,?,?) ON CONFLICT DO NOTHING", key[:], s.hash[:], s.seen)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var hash []byte
+			if e = tx.QueryRow("SELECT digest FROM identities WHERE key=?", key[:]).Scan(&hash); e != nil {
+				return e
+			}
+			if !bytes.Equal(hash, s.hash[:]) {
+				return conflict()
+			}
+			c.duplicates++
+			return nil
+		}
+	}
+	if s.at < s.seen-int64(db.days)*day {
+		c.expired++
+		return nil
+	}
+	var extended int64
+	repeated := false
+	if s.tick != nil && !s.suspect {
+		extended = *s.tick
+		var tick, prev, at int64
+		e = tx.QueryRow(`SELECT tick,extended,at FROM readings WHERE node=? AND kind=? AND session=? AND repeated=0 AND suspect=0 ORDER BY extended DESC LIMIT 1`, s.node, s.kind, s.session).Scan(&tick, &prev, &at)
+		if e != nil && e != sql.ErrNoRows {
+			return e
+		}
+		if e == nil {
+			if s.gateway != "" {
+				extended = prev + int64(int32(*s.tick-tick))
+			}
+			if (s.gateway == "" && s.kind != "POS" && abs((s.at-at)-(extended-prev)) > 30000) ||
+				(extended < prev && s.at > at) {
+				s.suspect = true
+				s.at = s.seen
+			}
+			if extended <= prev && (s.kind == "MOT" || s.kind == "ENV") {
+				// Invalid transmissions are quality changes, even on an old capture tick.
+				e = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM readings WHERE node=? AND kind=? AND session=? AND extended=? AND repeated=0 AND suspect=0 AND (valid=1 OR kind='ENV' AND data->>'valid_mask' IS NOT 0)) AND (json_extract(?,'$.valid') IS 1 OR ?='ENV' AND json_extract(?,'$.valid_mask') IS NOT 0)`, s.node, s.kind, s.session, extended, s.data, s.kind, s.data).Scan(&repeated)
+				if e != nil {
+					return e
+				}
+			}
+		}
+	}
+	res, e = tx.Exec(`INSERT INTO readings(node,kind,session,gateway,mode,record,seq,stamp,basis,tick,extended,at,seen,suspect,data,repeated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.node, s.kind, s.session, s.gateway, s.mode, s.record, s.seq, s.stamp, s.basis, s.tick, extended, s.at, s.seen, s.suspect, s.data, repeated)
+	if e != nil {
+		return e
+	}
+	c.stored++
+	if !s.suspect && !repeated {
+		_, e = tx.Exec(`INSERT INTO last_valid(node,field,at)
+			SELECT ?,key,? FROM json_each(?) WHERE type IN ('real','integer')
+			AND key IN ('peak_g','rms_g','roll_deg','pitch_deg','rain_raw','soil_raw','temperature_c','humidity_percent','pressure_hpa','battery_pct','latitude_deg','longitude_deg','altitude_m','horizontal_accuracy_m')
+			ON CONFLICT(node,field) DO UPDATE SET at=excluded.at WHERE at<excluded.at`, s.node, s.at, s.data)
+		if e != nil {
+			return e
+		}
+	}
+	if !s.suspect && !repeated && s.kind == "MOT" {
+		id, _ := res.LastInsertId()
+		if e = updateEvents(tx, s, id, extended); e != nil {
+			return e
+		}
+	}
+	_, e = tx.Exec("UPDATE nodes SET last_seen=? WHERE node=?", s.seen, s.node)
+	return e
+}
+func abs(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// Only the inserted capture and its immediate valid successor can change deltas.
+func updateEvents(tx *sql.Tx, s sample, id, tick int64) error {
+	const query = `SELECT id,extended,data->>'impact_events',data->>'vibration_events',data->>'impact',data->>'vibration_active'
+ FROM readings WHERE node=? AND kind='MOT' AND session=? AND repeated=0 AND suspect=0 AND valid=1 AND extended `
+	type capture struct {
+		id, tick          int64
+		impact, vibration sql.NullInt64
+		hit, active       bool
+	}
+	var prev capture
+	err := tx.QueryRow(query+"<? ORDER BY extended DESC LIMIT 1", s.node, s.session, tick).Scan(&prev.id, &prev.tick, &prev.impact, &prev.vibration, &prev.hit, &prev.active)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	rows, e := tx.Query(query+">=? ORDER BY extended LIMIT 2", s.node, s.session, tick)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	var list []capture
+	for rows.Next() {
+		var a capture
+		if e = rows.Scan(&a.id, &a.tick, &a.impact, &a.vibration, &a.hit, &a.active); e != nil {
+			return e
+		}
+		list = append(list, a)
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	if len(list) == 0 || list[0].id != id {
+		return nil
+	}
+	delta := func(a, b sql.NullInt64, candidate bool) uint32 {
+		if !a.Valid && candidate {
+			return 1
+		}
+		if a.Valid && b.Valid {
+			n := uint32(a.Int64 - b.Int64)
+			if n < 1<<31 {
+				return n
+			}
+		}
+		return 0
+	}
+	for _, a := range list {
+		_, e = tx.Exec("UPDATE readings SET impacts=?, vibrations=? WHERE id=?", delta(a.impact, prev.impact, a.hit), delta(a.vibration, prev.vibration, prev.id != 0 && !prev.active && a.active), a.id)
+		if e != nil {
+			return e
+		}
+		prev = a
+	}
+	return nil
+}
+func now() int64 { return time.Now().UnixMilli() }
