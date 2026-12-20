@@ -4,63 +4,120 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  for (const width of [1200, 375]) {
-    const page = await browser.newPage({
-      viewport: { width, height: width === 375 ? 667 : 800 },
-      colorScheme: width === 375 ? "dark" : "light",
-    });
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e));
-    let mode = "loading";
-    let resume;
-    const pending = new Promise((resolve) => (resume = resolve));
-    await page.route("**/api/v1/nodes", async (route) => {
-      if (mode === "loading") await pending;
-      if (mode === "error") return route.abort();
-      if (mode === "empty") return route.fulfill({ json: [] });
-      return route.continue();
-    });
-    await page.goto(process.env.SW_URL || "http://127.0.0.1:18081/");
-    await page.getByText("Loading readings…").waitFor();
-    mode = "normal";
-    resume();
-    await page.getByText("Disconnected", { exact: true }).first().waitFor();
-    await page.getByText("Stale", { exact: true }).first().waitFor();
-    async function check(view) {
-      assert(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-        view,
-      );
-      await page.screenshot({
-        path: join(tmpdir(), "slope-" + width + "-" + view + ".png"),
+  for (const width of [1200, 375])
+    for (const colorScheme of ["light", "dark"]) {
+      const page = await browser.newPage({
+        viewport: { width, height: width === 375 ? 667 : 800 },
+        colorScheme,
+        hasTouch: width === 375,
       });
-    }
-    await check("overview");
-    await page.getByRole("link", { name: "demo", exact: true }).first().click();
-    await page.locator("svg").waitFor();
-    await check("detail");
-    await page.locator("svg").scrollIntoViewIfNeeded();
-    await check("plot");
-    await page.getByRole("link", { name: "System", exact: true }).click();
-    await page.getByText("Write failures").waitFor();
-    await check("system");
-    await page.getByRole("link", { name: "Overview", exact: true }).click();
-    mode = "error";
-    await page.getByText(/Server unavailable/).waitFor();
-    assert(
+      const errors = [];
+      page.setDefaultTimeout(12000);
+      page.on("pageerror", (e) => errors.push(e));
+      let mode = "loading";
+      let resume;
+      const pending = new Promise((resolve) => (resume = resolve));
+      await page.route("**/api/v1/nodes", async (route) => {
+        if (mode === "loading") await pending;
+        if (mode === "error") return route.abort();
+        if (mode === "empty") return route.fulfill({ json: [] });
+        const response = await route.fetch();
+        const nodes = await response.json();
+        const phone = nodes.find((n) => n.node === "iphone6s-01");
+        phone.latest.HEALTH.data.environment_stale = true;
+        phone.latest.HEALTH.data.foreground_absence_s = 1126.264;
+        phone.latest.HEALTH.data.last_pressure_age_s = 0.4869;
+        phone.latest.ENV.at = Date.now() - 6000;
+        phone.latest.ENV.stale = false;
+        return route.fulfill({ response, json: nodes });
+      });
+      await page.goto(process.env.SW_URL || "http://127.0.0.1:18081/");
+      await page.getByText("Loading readings…").waitFor();
+      mode = "normal";
+      resume();
+      await page.getByText("Disconnected", { exact: true }).first().waitFor();
+      await page.getByText("Stale", { exact: true }).first().waitFor();
+      const phoneRow = await page
+        .locator("#nodes tr")
+        .filter({ hasText: "iphone6s-01" })
+        .innerText();
+      assert.match(phoneRow, /Current/);
+      assert.doesNotMatch(phoneRow, /Environment stale/);
+      async function check(view) {
+        assert(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+          view,
+        );
+        await page.screenshot({
+          path: join(
+            tmpdir(),
+            "slope-" + width + "-" + colorScheme + "-" + view + ".png",
+          ),
+        });
+      }
+      await page.locator("#overviewChart .rms").waitFor({ state: "attached" });
       await page
-        .locator("#nodes")
-        .innerText()
-        .then((s) => s.includes("duo-s-01")),
-    );
-    mode = "empty";
-    await page.getByText("No nodes have reported.").waitFor();
-    assert.deepEqual(errors, []);
-    console.log(width, "passed", tmpdir());
-    await page.close();
-  }
+        .getByText("3 impacts · Vibration started", { exact: true })
+        .waitFor();
+      const age = page.locator("#nodes .age").first();
+      await age.click();
+      assert(!(await age.innerText()).includes("ago"));
+      await check("overview");
+      await page
+        .getByRole("link", { name: "demo", exact: true })
+        .first()
+        .click();
+      const svg = page.locator("#history svg");
+      await svg.waitFor();
+      await check("detail");
+      await svg.scrollIntoViewIfNeeded();
+      await page.locator("#history input").check();
+      await page.locator("#history .plot").press("ArrowRight");
+      assert.match(await page.locator("#history output").innerText(), /UTC/);
+      if (width === 375) await svg.tap();
+      else await svg.hover();
+      assert.match(await page.locator("#history output").innerText(), /UTC/);
+      assert.equal(await page.locator("#history .exports a").count(), 2);
+      assert.equal(await page.locator("#history .vibration").count(), 1);
+      await check("plot");
+      await page.locator("#history select").last().selectOption("300");
+      await svg.waitFor();
+      await page.locator("#station").selectOption("iphone6s-01");
+      await page
+        .getByText("Background monitoring", { exact: true })
+        .first()
+        .waitFor();
+      await page.locator("#diag-Motion-acquisition summary").click();
+      await page.getByText("99.88 Hz").waitFor();
+      assert.match(
+        await page.locator("#diagnostics").textContent(),
+        /18 min 46 s/,
+      );
+      assert.match(await page.locator("#diagnostics").textContent(), /487 ms/);
+      await check("diagnostics");
+      await page.getByRole("link", { name: "System", exact: true }).click();
+      await page.getByText("Write failures").waitFor();
+      await check("system");
+      await page.getByRole("link", { name: "Overview", exact: true }).click();
+      mode = "error";
+      await page
+        .locator("#warning")
+        .filter({ hasText: /Server unavailable/ })
+        .waitFor();
+      assert(
+        await page
+          .locator("#nodes")
+          .innerText()
+          .then((s) => s.includes("duo-s-01")),
+      );
+      mode = "empty";
+      await page.getByText("No nodes have reported.").waitFor();
+      assert.deepEqual(errors, []);
+      console.log(width, colorScheme, "passed", tmpdir());
+      await page.close();
+    }
 } finally {
   await browser.close();
 }

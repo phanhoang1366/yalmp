@@ -22,7 +22,12 @@
       <section id="overview">
         <h1>Nodes</h1>
         <div id="nodes">Loading readings…</div>
+        <div id="overviewChart"></div>
         <h2>Recent motion events</h2>
+        <small
+          >Times show when counters changed in the observations. Events may have
+          occurred earlier.</small
+        >
         <div id="events">Loading events…</div>
       </section>
       <section id="node" hidden>
@@ -34,28 +39,7 @@
           ></label>
         </div>
         <div id="current"></div>
-        <div id="history">
-          <h2>History</h2>
-          <div class="line">
-            <label
-              >Measurement
-              <select id="field"></select
-            ></label>
-            <label
-              >Range
-              <select id="range">
-                <option value="900">15 min</option>
-                <option value="3600">1 hour</option>
-                <option value="21600">6 hours</option>
-                <option value="86400">24 hours</option>
-                <option value="604800">7 days</option>
-              </select></label
-            >
-            <a id="export" download>Export CSV</a>
-          </div>
-          <div id="plot"></div>
-          <p id="chartStatus" role="status"></p>
-        </div>
+        <div id="history"></div>
         <div id="diagnostics"></div>
       </section>
       <section id="system" hidden>

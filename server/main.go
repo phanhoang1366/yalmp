@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"log"
 	"net"
@@ -25,7 +26,8 @@ type stats struct {
 	start                                                                                                                 time.Time
 }
 type app struct {
-	db *store
+	intervals map[string]cadence
+	db        *store
 	stats
 	prefix  string
 	queue   chan sample
@@ -186,6 +188,14 @@ func main() {
 	}
 	defer db.close()
 	a := &app{db: db, prefix: prefix, queue: make(chan sample, 512), stats: stats{start: time.Now()}}
+	if json.Unmarshal([]byte(env("INTERVALS", "{}")), &a.intervals) != nil {
+		log.Fatal("invalid SW_INTERVALS")
+	}
+	for node, c := range a.intervals {
+		if !nodeID.MatchString(node) || c.Env < 0 || c.Env > 86400 || c.Health < 0 || c.Health > 86400 || c.Position != nil && (*c.Position < 0 || *c.Position > 86400) {
+			log.Fatal("invalid SW_INTERVALS")
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{Addr: env("LISTEN", "127.0.0.1:8080"), Handler: a.handler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}

@@ -72,14 +72,12 @@ a {
 a:hover {
   text-decoration: underline;
 }
-#sync,
-#export {
+#sync {
   margin-left: auto;
 }
 #sync,
 small,
-label,
-#chartStatus {
+label {
   color: var(--muted);
   font-size: 0.89rem;
 }
@@ -172,8 +170,75 @@ dd {
 dt {
   color: var(--muted);
 }
-#plot {
+.plot {
   margin-top: 1.2rem;
+  touch-action: pan-y;
+}
+[hidden] {
+  display: none !important;
+}
+.plot .cursor {
+  stroke: var(--ink);
+  stroke-dasharray: 3 3;
+}
+.peak {
+  stroke: var(--accent);
+}
+.peakLabel {
+  color: var(--accent);
+}
+.rms {
+  stroke: var(--ink);
+}
+.rmsLabel,
+.vibrationLabel {
+  color: var(--ink);
+}
+.vibration {
+  fill: var(--ink);
+}
+.impactLabel {
+  color: var(--warn);
+}
+.legend,
+output {
+  display: block;
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+output {
+  min-height: 1.7em;
+}
+.exports {
+  margin-left: auto;
+  display: flex;
+  gap: 1rem;
+}
+.age {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+}
+details {
+  border-top: 1px solid var(--line);
+  padding: 0.35rem 0;
+}
+summary {
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.55rem 0;
+}
+pre {
+  font-size: 0.85rem;
+  overflow: auto;
+  max-height: 28rem;
 }
 svg {
   display: block;

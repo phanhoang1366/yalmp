@@ -1,10 +1,18 @@
-type Reading = {
+import { HistoryChart } from "./chart";
+import { diagnostics, duration } from "./diagnostics";
+export type Reading = {
+  seen: number;
+  mode: string;
+  gateway: string;
+  seq: string;
+  tick: number;
+  field_stale?: Record<string, boolean>;
   at: number;
   stale: boolean;
   session: string;
   data: Record<string, unknown>;
 };
-type Station = {
+export type Station = {
   node: string;
   site: string;
   state: string;
@@ -21,16 +29,6 @@ type MotionEvent = {
   impacts: number;
   vibrations: number;
   peak_g: number;
-};
-type Bucket = {
-  at: number;
-  end: number;
-  low: number | null;
-  high: number | null;
-  missing: number;
-  suspect: number;
-  impacts: number;
-  vibrations: number;
 };
 const fields: Record<string, [string, string, string, string, number]> = {
   peak_g: ["MOT", "accelerometer", "Peak", "g", 3],
@@ -50,9 +48,9 @@ const fields: Record<string, [string, string, string, string, number]> = {
 };
 const el = (id: string) => document.getElementById(id)!;
 const select = (id: string) => el(id) as HTMLSelectElement;
-const station = select("station"),
-  field = select("field"),
-  range = select("range");
+const station = select("station");
+const overviewChart = new HistoryChart(el("overviewChart"), true);
+const detailChart = new HistoryChart(el("history"), false);
 const escapeText = (s: unknown) =>
   String(s)
     .replaceAll("&", "&amp;")
@@ -62,6 +60,30 @@ const escapeText = (s: unknown) =>
 const warn = (s: string) => '<span class="warn">' + escapeText(s) + "</span>";
 const when = (at: number | null) =>
   at ? new Date(at).toLocaleString() : "Never";
+let receivedAt = Date.now();
+const absolute = new Set<number>();
+function age(at: number | null) {
+  if (!at || !stats) return "Never";
+  const elapsed = stats.now + Date.now() - receivedAt - at;
+  const stamp = new Date(at).toLocaleString();
+  const relative =
+    elapsed < 0 ? "Clock ahead" : duration(elapsed / 1000) + " ago";
+  return `<button type="button" class="age" data-time="${at}" title="${stamp}" aria-label="${relative}, ${stamp}">${absolute.has(at) ? stamp : relative}</button>`;
+}
+document.addEventListener("click", (e) => {
+  const target = (e.target as Element).closest<HTMLButtonElement>("button.age");
+  if (!target) return;
+  const at = Number(target.dataset.time);
+  if (absolute.has(at)) absolute.delete(at);
+  else {
+    absolute.clear();
+    absolute.add(at);
+  }
+  target.textContent = absolute.has(at)
+    ? when(at)
+    : duration(Math.max(0, stats!.now + Date.now() - receivedAt - at) / 1000) +
+      " ago";
+});
 const label = (s: string) =>
   s.charAt(0).toUpperCase() + s.slice(1).replaceAll("_", " ");
 const table = (headers: string[], rows: string[][], empty: string) =>
@@ -134,31 +156,51 @@ function value(n: Station, k: string) {
     return (
       warn("Invalid") +
       (n.last_valid[k]
-        ? "<small>Last valid " + when(n.last_valid[k]) + "</small>"
+        ? "<small>Last valid " + age(n.last_valid[k]) + "</small>"
         : "")
     );
   return "No reading";
 }
-function state(n: Station, kind: string) {
+function state(n: Station, kind: string, key?: string) {
   const r = n.latest[kind];
   if (!r) return "";
-  if (failed || !stats?.mqtt || r.stale) return warn("Stale");
-  return "Current";
+  const stale = r.stale || (key && r.field_stale?.[key]);
+  return (
+    (failed ? warn("Update failed") : stale ? warn("Stale") : "Current") +
+    " · " +
+    age(r.at)
+  );
 }
 function summary(n: Station, kind: string) {
   const keys = available(n).filter(
     (k) => fields[k][0] === kind && (kind !== "MOT" || k.endsWith("_g")),
   );
-  if (!keys.length)
-    return n.meta?.capabilities?.[
-      kind === "MOT" ? "accelerometer" : "pressure"
-    ] === false && kind === "MOT"
+  if (!keys.length) {
+    const caps = n.meta?.capabilities;
+    return Object.values(fields)
+      .filter((f) => f[0] === kind)
+      .every((f) => caps?.[f[1]] === false)
       ? "Unsupported"
       : "Unknown";
+  }
+  const r = n.latest[kind];
+  const lines = keys.map(
+    (k) =>
+      fields[k][2] +
+      " " +
+      value(n, k) +
+      (r?.field_stale?.[k] && !r.stale && typeof r.data[k] === "number"
+        ? " " + warn("Stale")
+        : ""),
+  );
+  if (!r) return lines.join("<br>");
+  const current = keys.some(
+    (k) => typeof r.data[k] === "number" && !r.field_stale?.[k],
+  );
   return (
-    keys.map((k) => fields[k][2] + " " + value(n, k)).join("<br>") +
+    lines.join("<br>") +
     "<small>" +
-    state(n, kind) +
+    (current || r.stale ? state(n, kind) : age(r.at)) +
     "</small>"
   );
 }
@@ -173,16 +215,13 @@ function faults(n: Station) {
   return [
     m?.i2c_fault && "I²C fault",
     m?.overrun && "Overrun",
-    m?.valid === true && m?.vibration_active && "Vibration active",
+    m?.valid === true &&
+      m?.vibration_active &&
+      (n.latest.MOT.stale ? "Vibration at last reading" : "Vibration active"),
     g.serial_connected === false && "Serial disconnected",
     g.heartbeat_missing && "Heartbeat missing",
-    g.motion_stale && "Motion stale",
-    g.environment_stale && "Environment stale",
-    ...Object.entries(
-      (g.environment_fields_stale ?? {}) as Record<string, boolean>,
-    )
-      .filter(([, v]) => v)
-      .map(([k]) => label(k) + " stale"),
+    !n.latest.MOT && g.motion_stale && "Motion stale",
+    !n.latest.ENV && g.environment_stale && "Environment stale",
   ]
     .filter(Boolean)
     .map((v) => warn(String(v)))
@@ -194,6 +233,18 @@ function reporting(n: Station) {
       ? warn("Unverified")
       : '<span class="ok">Reporting</span>'
     : warn(n.state);
+}
+function eventName(e: MotionEvent) {
+  return [
+    e.impacts === 1 ? "Impact" : e.impacts ? e.impacts + " impacts" : "",
+    e.vibrations === 1
+      ? "Vibration started"
+      : e.vibrations
+        ? e.vibrations + " vibration starts"
+        : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 function render() {
   const page = location.hash.split("/")[0].slice(1);
@@ -214,6 +265,16 @@ function render() {
       : "";
   warning.hidden = !warning.textContent;
   if (!stats) return;
+  const focused = document.activeElement as HTMLElement;
+  const timeFocus = focused.dataset?.time;
+  const restoreAge = () => {
+    if (timeFocus)
+      document
+        .querySelector<HTMLElement>(
+          'section:not([hidden]) [data-time="' + timeFocus + '"]',
+        )
+        ?.focus({ preventScroll: true });
+  };
   if (view === "system") {
     el("stats").innerHTML =
       "<dl>" +
@@ -251,7 +312,7 @@ function render() {
           "</a><small>" +
           escapeText(n.site) +
           "</small>",
-        when(n.last_seen),
+        age(n.last_seen),
         summary(n, "MOT"),
         summary(n, "ENV"),
         reporting(n) + "<small>" + faults(n) + "</small>",
@@ -259,16 +320,22 @@ function render() {
       "No nodes have reported.",
     );
     el("events").innerHTML = table(
-      ["Node", "Count observed", "Impact count", "Vibration starts", "Peak"],
+      ["Node", "Time", "Event", "Peak"],
       events.map((e) => [
         '<a href="#node/' + e.node + '">' + e.node + "</a>",
-        when(e.at),
-        String(e.impacts),
-        String(e.vibrations),
+        age(e.at),
+        eventName(e),
         e.peak_g.toFixed(3) + " g",
       ]),
       "No recorded events.",
     );
+    overviewChart.update(
+      nodes.filter((n) => available(n).includes("peak_g")),
+      [],
+      stats.now,
+      failed,
+    );
+    restoreAge();
     if (focus >= 0)
       el("overview")
         .querySelectorAll("a")
@@ -282,8 +349,17 @@ function render() {
     if (nodes.some((n) => n.node === target)) station.value = target;
     const n = nodes.find((n) => n.node === station.value);
     const keys = n ? available(n) : [];
-    options(field, keys, (k) => fields[k][2] + " (" + fields[k][3] + ")");
-    el("history").hidden = !keys.length;
+    detailChart.update(
+      n ? [n] : [],
+      keys.map((k) => [
+        k,
+        fields[k][2] + " (" + fields[k][3] + ")",
+        fields[k][3],
+        fields[k][4],
+      ]),
+      stats.now,
+      failed,
+    );
     if (!n) {
       el("current").textContent = "No nodes have reported.";
       el("diagnostics").replaceChildren();
@@ -296,19 +372,22 @@ function render() {
       "<p>" +
       reporting(n) +
       " · Last received " +
-      when(n.last_seen) +
+      age(n.last_seen) +
       "</p>" +
       faults(n) +
       table(
-        ["Measurement", "Reading", "Source time", "Freshness"],
+        ["Measurement", "Reading", "Freshness"],
         keys.map((k) => {
           const [kind, , title] = fields[k],
             r = n.latest[kind];
           return [
             title,
             value(n, k),
-            r ? when(r.at) : "—",
-            typeof r?.data[k] === "number" ? state(n, kind) : "Unknown",
+            typeof r?.data[k] === "number"
+              ? state(n, kind, k)
+              : r
+                ? age(r.at)
+                : "Unknown",
           ];
         }),
         "Sensor availability unknown.",
@@ -316,26 +395,8 @@ function render() {
       (disabled.length
         ? "<p>Unsupported or unavailable · " + disabled.join(", ") + "</p>"
         : "");
-    el("diagnostics").innerHTML =
-      "<h2>Diagnostics</h2><dl>" +
-      pairs({
-        Source: n.source || "Unknown",
-        Site: n.site || "Unknown",
-        ...Object.fromEntries(
-          ["HEALTH", "HB"]
-            .filter((k) => n.latest[k])
-            .map((k) => [
-              k,
-              {
-                time: when(n.latest[k].at),
-                session: n.latest[k].session,
-                ...n.latest[k].data,
-              },
-            ]),
-        ),
-      }) +
-      "</dl>";
-    if (!failed) void chart();
+    diagnostics(el("diagnostics"), n);
+    restoreAge();
   }
 }
 async function get<T>(path: string, timeout = 8000): Promise<T> {
@@ -368,6 +429,7 @@ async function poll() {
     events = await get<MotionEvent[]>("events");
     nodes = list;
     stats = s;
+    receivedAt = Date.now();
     failed = false;
     el("sync").textContent = "Updated " + new Date(s.now).toLocaleTimeString();
   } catch {
@@ -379,136 +441,8 @@ async function poll() {
   }
   render();
 }
-let series: Bucket[] = [],
-  key = "",
-  until = 0,
-  full = 0,
-  busy = false;
-function selection() {
-  return [station.value, field.value, range.value].join("/");
-}
-async function chart() {
-  if(!stats||!field.value)return
-  const current = selection();
-  if (current !== key) {
-    series = [];
-    key = current;
-    until = full = 0;
-    el("plot").textContent = "Loading history…";
-    el("chartStatus").textContent = "";
-  }
-  const span = +range.value * 1000,
-    width = Math.ceil(span / 500),
-    to = stats.now + 1,
-    from = to - span;
-  const base = "node=" + station.value + "&field=" + field.value + "&to=" + to;
-  (el("export") as HTMLAnchorElement).href =
-    "/api/v1/export.csv?" + base + "&from=" + from;
-  if (busy || until === to) return;
-  busy = true;
-  const reload = !until || to - full > 300000;
-  const start = reload
-    ? from
-    : Math.max(from, Math.floor((until - 60000) / width) * width);
-  try {
-    const data = await get<Bucket[]>(
-      "history?" + base + "&width=" + width + "&from=" + start,
-      22000,
-    );
-    if (current !== selection()) return;
-    series = [...series.filter((b) => b.at < start && b.end >= from), ...data];
-    until = to;
-    if (reload) full = to;
-    draw();
-  } catch {
-    if (current === selection())
-      el("chartStatus").textContent =
-        "History unavailable. Any displayed chart is stale.";
-  } finally {
-    busy = false;
-    if (current !== selection() && field.value) void chart();
-  }
-}
-function draw() {
-  const plot = el("plot"),
-    status = el("chartStatus");
-  const valid = series.filter((b) => b.low != null && b.high != null);
-  if (!valid.length) {
-    plot.textContent = series.length
-      ? "No valid measurements in this range."
-      : "No historical data in this range.";
-    status.textContent = "";
-    return;
-  }
-  const span = +range.value * 1000,
-    W = Math.max(300, plot.clientWidth),
-    H = 260,
-    L = 72,
-    R = W - 12;
-  const min = Math.min(...valid.map((b) => b.low!)),
-    max = Math.max(...valid.map((b) => b.high!)),
-    delta = max - min || 1;
-  const x = (t: number) => L + (R - L) * Math.max(0, 1 - (until - t) / span),
-    y = (v: number) => H - 38 - ((v - min) / delta) * (H - 60);
-  const [kind, , title, unit, precision] = fields[field.value];
-  const parts: string[] = [];
-  for (let i = 0; i <= (max === min ? 0 : 4); i++) {
-    const v = min + (i * delta) / 4;
-    parts.push(
-      `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}"/><text text-anchor="end" x="${L - 7}" y="${y(v) + 4}">${v.toFixed(precision)}</text>`,
-    );
-  }
-  const ticks = W < 500 ? 2 : 5;
-  for (let i = 0; i <= ticks; i++) {
-    const t = until - span + (i * span) / ticks;
-    const time = new Date(t).toLocaleString(
-      undefined,
-      span > 86400000
-        ? { month: "short", day: "numeric" }
-        : { hour: "numeric", minute: "2-digit" },
-    );
-    parts.push(
-      `<text x="${x(t)}" y="250" text-anchor="${i === ticks ? "end" : i ? "middle" : "start"}">${time}</text>`,
-    );
-  }
-  for (const b of valid) {
-    const cx = x(b.end),
-      top = y(b.high!),
-      bottom = y(b.low!);
-    parts.push(
-      `<path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M${cx} ${top}V${bottom + 0.25}"><title>${when(b.end)} · ${b.low}–${b.high} ${unit}</title></path>`,
-    );
-    if (b.impacts || b.vibrations)
-      parts.push(
-        `<circle cx="${cx}" cy="${top - 6}" r="3"><title>${b.impacts} impacts · ${b.vibrations} vibration starts</title></circle>`,
-      );
-  }
-  const description =
-    title +
-    " · " +
-    min.toFixed(precision) +
-    " to " +
-    max.toFixed(precision) +
-    " " +
-    unit;
-  plot.innerHTML = `<svg role="img" aria-label="${description}" viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
-  status.textContent =
-    description +
-    (kind === "MOT"
-      ? " · " +
-        series.reduce((s, b) => s + b.impacts, 0) +
-        " impacts · " +
-        series.reduce((s, b) => s + b.vibrations, 0) +
-        " vibration starts (dots)"
-      : "") +
-    (series.some((b) => b.suspect) ? " · Includes suspect timestamps" : "");
-}
 station.onchange = () => (location.hash = "node/" + station.value);
-field.onchange = range.onchange = () => void chart();
 window.onhashchange = render;
-window.onresize = () => {
-  if (!el("node").hidden && series.length) draw();
-};
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void poll();
 });

@@ -132,42 +132,7 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 				latest[k] = rows[0]
 			}
 		}
-		diag := latest["HEALTH"]
-		if hb := latest["HB"]; hb != nil && (diag == nil || hb["at"].(int64) > diag["at"].(int64)) {
-			diag = hb
-		}
-		var status struct{ Online bool }
-		if raw, ok := n["status"].(json.RawMessage); ok {
-			json.Unmarshal(raw, &status)
-		}
-		state := "Unknown"
-		if n["status"] != nil && !status.Online {
-			state = "Disconnected"
-		} else if diag != nil {
-			state = "Stale"
-			if age := t - diag["at"].(int64); age >= 0 && age <= 30000 {
-				state = "Reporting"
-			}
-		} else if n["last_seen"] != nil {
-			state = "Unverified"
-		}
-		n["state"] = state
-		var health object
-		if diag != nil {
-			json.Unmarshal(diag["data"].(json.RawMessage), &health)
-			if inner, ok := health["health"].(object); ok {
-				health = inner
-			}
-		}
-		for k, v := range latest {
-			ttl := map[string]int64{"MOT": 4000, "ENV": 15000, "POS": 30000, "HEALTH": 30000, "HB": 15000}[k]
-			if k == "ENV" && n["source"] == "ios" {
-				ttl = 5000
-			}
-			fault := (k == "MOT" || k == "ENV") && health["serial_connected"] == false ||
-				k == "MOT" && health["motion_stale"] == true || k == "ENV" && health["environment_stale"] == true
-			v["stale"] = fault || state != "Reporting" || diag["session"] != v["session"] || v["at"].(int64) > t || t-v["at"].(int64) > ttl
-		}
+		applyFreshness(n, latest, t, a.intervals[str(n["node"])])
 	}
 	reply(w, list, nil)
 }
@@ -186,14 +151,18 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "battery_pct": "HEALTH"}
 
 type bucket struct {
-	At         int64    `json:"at"`
-	End        int64    `json:"end"`
-	Low        *float64 `json:"low"`
-	High       *float64 `json:"high"`
-	Impacts    int64    `json:"impacts"`
-	Vibrations int64    `json:"vibrations"`
-	Missing    int      `json:"missing"`
-	Suspect    int      `json:"suspect"`
+	LowAt       *int64   `json:"low_at,omitempty"`
+	HighAt      *int64   `json:"high_at,omitempty"`
+	ImpactAt    *int64   `json:"impact_at,omitempty"`
+	VibrationAt *int64   `json:"vibration_at,omitempty"`
+	At          int64    `json:"at"`
+	End         int64    `json:"end"`
+	Low         *float64 `json:"low"`
+	High        *float64 `json:"high"`
+	Impacts     int64    `json:"impacts"`
+	Vibrations  int64    `json:"vibrations"`
+	Missing     int      `json:"missing"`
+	Suspect     int      `json:"suspect"`
 }
 
 func (a *app) history(w http.ResponseWriter, r *http.Request) {
@@ -232,6 +201,17 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer stmt.Close()
+	var times *sql.Stmt
+	if q.Get("times") == "1" {
+		// Match the extrema in the same read snapshot. Bucket end may be
+		// an invalid sample, or minutes after the actual maximum.
+		times, e = tx.PrepareContext(r.Context(), "SELECT min(at) FILTER(WHERE "+field+"=?),min(at) FILTER(WHERE "+field+"=?),min(at) FILTER(WHERE impacts>0),min(at) FILTER(WHERE vibrations>0) FROM readings WHERE node=? AND kind=? AND at>=? AND at<?")
+		if e != nil {
+			reply(w, nil, e)
+			return
+		}
+		defer times.Close()
+	}
 	data := []bucket{}
 	for start := from / width * width; start < to; {
 		end := to
@@ -241,6 +221,13 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 		b := bucket{At: start}
 		e = stmt.QueryRowContext(r.Context(), node, channels[field], max(from, start), end).Scan(&b.End, &b.Low, &b.High, &b.Impacts, &b.Vibrations, &b.Missing, &b.Suspect)
 		if e == nil {
+			if times != nil {
+				e = times.QueryRowContext(r.Context(), b.Low, b.High, node, channels[field], max(from, start), end).Scan(&b.LowAt, &b.HighAt, &b.ImpactAt, &b.VibrationAt)
+				if e != nil {
+					reply(w, nil, e)
+					return
+				}
+			}
 			data = append(data, b)
 		} else if e != sql.ErrNoRows {
 			reply(w, nil, e)
