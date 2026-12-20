@@ -55,6 +55,7 @@ final class MQTTPublisher {
     private var capabilities: [String: Bool] = [:]
     private var health: [String: Any] = [:]
     private var lastMotionTimestamp: TimeInterval?
+    private var freshness = SensorFreshness()
     private var lastForegroundAbsence: TimeInterval?
     private var enteredBackgroundAt: TimeInterval?
     private var pressure: (value: Double, time: MeasurementTime)?
@@ -140,6 +141,7 @@ final class MQTTPublisher {
             self.ensureTimer()
             self.session = session
             self.sequence = 0
+            self.freshness = SensorFreshness()
             self.health = [:]
             self.lastMotionTimestamp = nil
             self.pressure = nil
@@ -166,8 +168,12 @@ final class MQTTPublisher {
     func motion(_ window: MotionWindow, time: MeasurementTime, session: UUID) {
         queue.async {
             guard self.session?.id == session else { return }
-            if window.measurements == nil { self.diagnostics.invalidWindows += 1 }
-            else { self.diagnostics.validWindows += 1 }
+            if window.measurements == nil {
+                self.diagnostics.invalidWindows += 1
+            } else {
+                self.diagnostics.validWindows += 1
+                self.freshness.lastValidMotion = time.uptime
+            }
             self.diagnostics.maximumSampleGap = max(self.diagnostics.maximumSampleGap, window.maximumSampleGap)
             self.enqueue(.motion, time: time, data: TelemetryJSON.motion(window),
                          quality: TelemetryJSON.quality(window))
@@ -178,6 +184,7 @@ final class MQTTPublisher {
         queue.async {
             guard self.session?.id == session else { return }
             self.pressure = value.map { ($0, time) }
+            if value != nil { self.freshness.lastValidPressure = time.uptime }
         }
     }
 
@@ -231,7 +238,7 @@ final class MQTTPublisher {
         guard monitoring.canRun, shouldConnect else { return }
         if client == nil, time >= nextConnect { openTransport() }
         if time >= nextEnvironment, let pressure,
-           pressure.time.uptime != lastPressurePublishedAt, time - pressure.time.uptime <= 5 {
+           pressure.time.uptime != lastPressurePublishedAt, time - pressure.time.uptime <= SensorFreshness.pressureLimit {
             nextEnvironment = time + Double(settings.environmentSeconds)
             lastPressurePublishedAt = pressure.time.uptime
             enqueue(.environment, time: pressure.time, data: ["pressure_hpa": pressure.value])
@@ -364,10 +371,7 @@ final class MQTTPublisher {
     }
 
     private func controlStatus(online: Bool, reason: String) -> String? {
-        var status = TelemetryJSON.identity(settings)
-        status["online"] = online
-        status["reason"] = reason
-        return try? TelemetryJSON.encode(status)
+        try? TelemetryJSON.status(settings, online: online, reason: reason)
     }
 
     private func finish(id: UInt16, acknowledged: Bool) {
@@ -462,6 +466,7 @@ final class MQTTPublisher {
         data["background_location_enabled"] = monitoring.backgroundLocationEnabled
         data["location_updates_paused"] = monitoring.locationUpdatesPaused
         data["last_motion_age_ms"] = TelemetryJSON.nullable(motionAgeMilliseconds)
+        freshness.addHealth(to: &data, now: now)
         if !settings.publishLocation { data["last_location_age_s"] = nil }
         data["motion_valid_windows"] = diagnostics.validWindows
         data["motion_invalid_windows"] = diagnostics.invalidWindows

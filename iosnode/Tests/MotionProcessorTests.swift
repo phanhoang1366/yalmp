@@ -4,6 +4,23 @@ import XCTest
 final class MotionProcessorTests: XCTestCase {
     private let level = Vector3(x: 0, y: 0, z: -1)
 
+    func testImpactWindowsAndVibrationOnsets() throws {
+        var processor = MotionProcessor(requestedHz: 20)
+        let windows = (0...80).compactMap { index in
+            feed(&processor, at: Double(index) / 20, magnitude: 0.1)
+        }
+        XCTAssertEqual(windows.map { $0.impactEvents }, [1, 2, 3, 4])
+        XCTAssertEqual(windows.map { $0.vibrationEvents }, [0, 0, 1, 1])
+        let interrupted = processor.interrupt()
+        XCTAssertNil(interrupted.measurements)
+        XCTAssertEqual(interrupted.impactEvents, 4)
+        XCTAssertEqual(interrupted.vibrationEvents, 1)
+        processor = MotionProcessor(requestedHz: 20)
+        let first = processor.interrupt()
+        XCTAssertEqual(first.impactEvents, 0)
+        XCTAssertEqual(first.vibrationEvents, 0)
+    }
+
     func testRawSignalIsComparableAcrossSamplingRates() throws {
         var rms: [Double] = []
         for hz in [50, 100, 200] {
@@ -53,6 +70,7 @@ final class MotionProcessorTests: XCTestCase {
         XCTAssertEqual(gap.issue, .timing)
         XCTAssertNil(gap.measurements)
         XCTAssertEqual(gap.vibrating, true)
+        XCTAssertEqual(gap.vibrationEvents, 1)
 
         for index in 1...500 {
             if let window = feed(&processor, at: 4 + Double(index) / 100, magnitude: 0) {
@@ -76,6 +94,7 @@ final class MotionProcessorTests: XCTestCase {
         XCTAssertEqual(degraded.issue, .coverage)
         XCTAssertNil(degraded.measurements)
         XCTAssertEqual(degraded.vibrating, true)
+        XCTAssertEqual(degraded.vibrationEvents, 2)
     }
 
     func testEightyPercentCoverageAndTilt() throws {

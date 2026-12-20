@@ -1,5 +1,7 @@
 {
   "data": {
+    "impact_events": 0,
+    "vibration_events": 0,
     "crest_factor": 4.0,
     "impact": false,
     "peak_g": 0.05,

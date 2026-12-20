@@ -1,0 +1,54 @@
+{
+  "data": {
+    "flags": 1,
+    "free_heap_bytes": 34968,
+    "uart_tx_error": true
+  },
+  "gateway_session_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "health": {
+    "environment_fields_stale": {
+      "humidity": false,
+      "rain": true,
+      "soil": false,
+      "temperature": false
+    },
+    "environment_stale": false,
+    "heartbeat_missing": false,
+    "last_received_age_s": {
+      "ENV": 1,
+      "HB": 1,
+      "MOT": 1
+    },
+    "motion_stale": false,
+    "mqtt_connected": true,
+    "serial_connected": true
+  },
+  "last_heartbeat": {
+    "flags": 1,
+    "free_heap_bytes": 34968,
+    "mcu_uptime_ms": 125000,
+    "sequence": 12,
+    "uart_tx_error": true
+  },
+  "mcu_uptime_ms": 125000,
+  "message_type": "HB",
+  "node_id": "duo-s-01",
+  "received_at": "2026-12-19T12:34:56.000Z",
+  "schema_version": 1,
+  "sequence": 12,
+  "session_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "statistics": {
+    "crc_errors": 0,
+    "duplicate_frames": 0,
+    "frames_received": 3,
+    "framing_errors": 0,
+    "missing_frames": 0,
+    "mqtt_dropped": 0,
+    "mqtt_pending": 0,
+    "noise_bytes": 0,
+    "out_of_order_frames": 0,
+    "serial_disconnects": 0,
+    "serial_open_failures": 0,
+    "suspected_mcu_restarts": 0
+  }
+}

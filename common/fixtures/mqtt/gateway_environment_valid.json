@@ -1,0 +1,17 @@
+{
+  "data": {
+    "humidity_percent": 60.0,
+    "rain_raw": 3050,
+    "soil_raw": 1024,
+    "temperature_c": -1.25,
+    "valid_mask": 15
+  },
+  "gateway_session_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "mcu_uptime_ms": 129500,
+  "message_type": "ENV",
+  "node_id": "duo-s-01",
+  "received_at": "2026-12-19T12:34:56.000Z",
+  "schema_version": 1,
+  "sequence": 14,
+  "session_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

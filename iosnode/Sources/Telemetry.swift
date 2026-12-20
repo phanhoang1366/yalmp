@@ -91,6 +91,19 @@ struct MonitoringContext: Equatable {
     var canRun: Bool { applicationState != .background || canRunInBackground }
 }
 
+struct SensorFreshness {
+    static let pressureLimit: TimeInterval = 5
+    var lastValidMotion: TimeInterval?
+    var lastValidPressure: TimeInterval?
+
+    func addHealth(to data: inout [String: Any], now: TimeInterval) {
+        let pressureAge = lastValidPressure.map { max(0, now - $0) }
+        data["last_pressure_age_s"] = TelemetryJSON.nullable(pressureAge)
+        data["environment_stale"] = pressureAge.map { $0 > Self.pressureLimit } ?? true
+        data["motion_stale"] = lastValidMotion.map { now - $0 > 4 } ?? true
+    }
+}
+
 enum TelemetryJSON {
     static func nullable<T>(_ value: T?) -> Any {
         if let value { return value }
@@ -121,6 +134,13 @@ enum TelemetryJSON {
         return try encode(payload)
     }
 
+    static func status(_ settings: MQTTSettings, online: Bool, reason: String) throws -> String {
+        var payload = identity(settings)
+        payload["online"] = online
+        payload["reason"] = reason
+        return try encode(payload)
+    }
+
     static func envelope(
         _ kind: TelemetryKind, settings: MQTTSettings, session: TelemetrySession, sequence: UInt64,
         time: MeasurementTime, data: [String: Any], quality: [String: Any]? = nil
@@ -147,7 +167,9 @@ enum TelemetryJSON {
             "pitch_deg": nullable(values?.pitch),
             "crest_factor": nullable(values?.crest),
             "impact": nullable(values?.impact),
-            "vibration_active": nullable(window.vibrating)
+            "vibration_active": nullable(window.vibrating),
+            "impact_events": window.impactEvents,
+            "vibration_events": window.vibrationEvents
         ]
     }
 

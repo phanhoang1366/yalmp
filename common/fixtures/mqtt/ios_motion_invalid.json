@@ -1,5 +1,7 @@
 {
   "data": {
+    "impact_events": 3,
+    "vibration_events": 1,
     "crest_factor": null,
     "impact": null,
     "peak_g": null,

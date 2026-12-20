@@ -12,6 +12,8 @@ The bundle ID defaults to `org.slopewatch.iosnode`. Set `SLOPEWATCH_BUNDLE_ID` i
 
 ## Measurement behavior
 
+- The Monitor tab and MQTT MOT show session totals. Each valid window reaching the impact threshold adds one impact. Vibration counts once when it becomes active. Counts survive invalid windows and MQTT disconnects and reset on acquisition start.
+- MQTT HEALTH reports stale motion after four seconds without a valid window and stale pressure after five seconds without a valid sample. Both start stale. See the [shared contract](../common/mqtt-v1.md).
 - Motion requests 100 Hz by default. In Core Motion mode, the gyro requests 50 Hz by default. Either can be set to 50 or 100 Hz. Raw mode uses the accelerometer alone for motion. Diagnostics uses delivered sample timestamps to report effective rates. Estimated missed samples are inferred from intervals relative to the request and can also reflect a hardware rate below the request.
 - Raw mode estimates gravity with a 0.5 Hz low-pass filter using each sample's elapsed time. Core Motion mode uses the system gravity and user acceleration directly. Both modes use one-second windows and time-weighted RMS. Roll and pitch use the phone's device axes and the opposite of the reported gravity vector, with a face-up phone reading near zero on both axes.
 - A gap over 100 ms, a repeated or reversed timestamp, or coverage below 80% invalidates the affected window by default. Gaps and invalid timestamps reset the gravity filter. All invalid windows reset the persistence timers and preserve the last known vibration state. The default impact threshold is 0.10 g. Sustained vibration triggers at 0.025 g for three valid seconds and releases at 0.012 g for five valid seconds.

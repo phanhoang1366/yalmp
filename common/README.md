@@ -1,4 +1,12 @@
-# SlopeWatch MQTT v1
+# SlopeWatch shared contracts
+
+Start with [SSP v1](ssp-v1.md), [MQTT v1](mqtt-v1.md) and [the ingestion audit](../docs/protocol-audit.md). Run the [contract tests](../README.md#check-the-contracts) from the repository root.
+
+Each [SSP vector](fixtures/ssp_v1.json) decodes to an ASCII frame including CRLF. The `mqtt` key names the expected gateway file under [fixtures/mqtt](fixtures/mqtt/). The `error` key names a parser counter for rejected frames. MQTT files are independent examples with fixed times and IDs. Some deliberately reuse identities across alternatives, including normal and degraded phone motion and the live and durable gateway event. Use a single variant when simulating retries.
+
+Compare `gateway_environment` (rain invalid) with `gateway_environment_valid`, and `gateway_heartbeat` with `gateway_health` for the two gateway diagnostic shapes. The phone examples include both foreground and background health, an offline will and motion with missing angles.
+
+## Reference subscriber
 
 Nodes publish under `slopewatch/v1/nodes/{node_id}/`. Each node uses distinct MQTT client and node IDs. The reference subscriber reads the motion, environment, position, diagnostics, metadata and status topics across nodes.
 
@@ -6,6 +14,8 @@ Nodes publish under `slopewatch/v1/nodes/{node_id}/`. Each node uses distinct MQ
 python common/mqtt_subscriber.py --fixtures
 python common/mqtt_subscriber.py BROKER --tls
 ```
+
+Plain TCP defaults to port 1883 and TLS to 8883. Override with `--port`. Supply `--username` and set `SLOPEWATCH_MQTT_PASSWORD` for authenticated brokers.
 
 The subscriber uses Paho and falls back to the copy bundled with the gateway. The gateway examples in `fixtures/mqtt` were generated with the existing Python serializers using representative test values. The iOS examples are serialization fixtures. The coordinates are illustrative.
 

@@ -53,6 +53,8 @@ struct DashboardView: View {
                 row("Pitch", number(measurement?.pitch, "%.1f°"))
                 row("Impact", measurement.map { $0.impact ? "Detected" : "Clear" } ?? "—")
                 row("Vibration", vibrationLabel(motion))
+                row("Impact events", motion.map { String($0.impactEvents) } ?? "—")
+                row("Vibration events", motion.map { String($0.vibrationEvents) } ?? "—")
             }
 
             Section("Environment & Power") {

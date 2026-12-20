@@ -21,6 +21,8 @@ SUFFIXES = {
 
 
 def timestamp(value):
+    if not isinstance(value, str):
+        raise ValueError("timestamp must be a string")
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if dt.utcoffset() is None:
         raise ValueError("timestamp must carry a time zone")
@@ -81,6 +83,8 @@ def decode(topic, payload):
             raise ValueError("incomplete motion summary")
         if data["valid"] and any(type(data[field]) not in (int, float) for field in ("rms_g", "peak_g")):
             raise ValueError("valid motion needs numeric RMS and peak")
+        if not data["valid"] and any(data[field] is not None for field in ("rms_g", "peak_g", "roll_deg", "pitch_deg")):
+            raise ValueError("invalid motion requires null measurements")
     elif kind == "POS":
         timestamp(packet["data"]["fix_at"])
         if not {"latitude_deg", "longitude_deg", "horizontal_accuracy_m", "fix_age_s", "valid"} <= packet["data"].keys():
@@ -92,6 +96,10 @@ def check_fixtures():
     expected = {
         "gateway_motion": "MOT", "gateway_environment": "ENV", "gateway_health": "HEALTH",
         "gateway_metadata": "meta",
+        "gateway_status": "status", "gateway_heartbeat": "HB",
+        "gateway_motion_invalid": "MOT", "gateway_environment_valid": "ENV",
+        "gateway_motion_event": "MOT", "gateway_motion_durable": "MOT",
+        "ios_status": "status", "ios_motion_degraded": "MOT",
         "ios_motion": "MOT", "ios_motion_invalid": "MOT", "ios_environment": "ENV",
         "ios_position": "POS", "ios_health": "HEALTH", "ios_health_background": "HEALTH", "ios_metadata": "meta",
     }

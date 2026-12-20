@@ -33,6 +33,7 @@ final class TelemetryTests: XCTestCase {
         )
         let valid = MotionWindow(endTimestamp: 128, measurements: measurements, issue: nil, vibrating: false)
         let invalid = MotionWindow(endTimestamp: 128, measurements: nil, issue: .timing, vibrating: true,
+                                   impactEvents: 3, vibrationEvents: 1,
                                    sampleCount: 42, expectedSamples: 100, maximumSampleGap: 0.5)
         try assertEnvelope("ios_motion", .motion, sequence: 1, data: TelemetryJSON.motion(valid))
         try assertEnvelope("ios_motion_invalid", .motion, sequence: 2, data: TelemetryJSON.motion(invalid),
@@ -47,12 +48,25 @@ final class TelemetryTests: XCTestCase {
         ])
     }
 
+    func testMotionWithoutUsableGravityAndOfflineWill() throws {
+        let measurements = MotionWindow.Measurements(
+            rms: 0.0125, peak: 0.05, crest: 4, roll: nil, pitch: nil, impact: false
+        )
+        let window = MotionWindow(endTimestamp: 128, measurements: measurements, issue: nil, vibrating: false)
+        try assertEnvelope("ios_motion_degraded", .motion, sequence: 1, data: TelemetryJSON.motion(window))
+
+        let will = try TelemetryJSON.status(MQTTSettings(), online: false, reason: "connection_lost")
+        let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(will.utf8)) as? NSDictionary)
+        XCTAssertEqual(decoded, try fixture("ios_status"))
+    }
+
     func testSharedGatewayMotionFields() throws {
         let gateway = try fixture("gateway_motion")
         let phone = try fixture("ios_motion")
         let gatewayData = try XCTUnwrap(gateway["data"] as? NSDictionary)
         let phoneData = try XCTUnwrap(phone["data"] as? NSDictionary)
-        for key in ["rms_g", "peak_g", "roll_deg", "pitch_deg", "valid", "impact", "vibration_active"] {
+        for key in ["rms_g", "peak_g", "roll_deg", "pitch_deg", "valid", "impact", "vibration_active",
+                    "impact_events", "vibration_events"] {
             XCTAssertNotNil(gatewayData[key])
             XCTAssertNotNil(phoneData[key])
         }
@@ -79,7 +93,24 @@ final class TelemetryTests: XCTestCase {
         health["background_location_enabled"] = true
         health["location_updates_paused"] = false
         health["last_motion_age_ms"] = 25
+        SensorFreshness(lastValidMotion: 127, lastValidPressure: 127.5).addHealth(to: &health, now: 128)
         try assertEnvelope("ios_health_background", .health, sequence: 5, data: health)
+    }
+
+    func testFreshnessUsesLastValidCapture() {
+        var data: [String: Any] = [:]
+        SensorFreshness().addHealth(to: &data, now: 10)
+        XCTAssertEqual(data["motion_stale"] as? Bool, true)
+        XCTAssertEqual(data["environment_stale"] as? Bool, true)
+        XCTAssertTrue(data["last_pressure_age_s"] is NSNull)
+        let state = SensorFreshness(lastValidMotion: 6, lastValidPressure: 5)
+        state.addHealth(to: &data, now: 10)
+        XCTAssertEqual(data["motion_stale"] as? Bool, false)
+        XCTAssertEqual(data["environment_stale"] as? Bool, false)
+        state.addHealth(to: &data, now: 11)
+        XCTAssertEqual(data["motion_stale"] as? Bool, true)
+        XCTAssertEqual(data["environment_stale"] as? Bool, true)
+        XCTAssertEqual(data["last_pressure_age_s"] as? Double, 6)
     }
 
     func testBackgroundRequiresOptInAndUnpausedLocation() {

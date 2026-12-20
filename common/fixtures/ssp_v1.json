@@ -1,0 +1,34 @@
+[
+  {
+    "frame": "$SW,1,MOT,10,124000,11,44,1500,-3200,4,1,2*110C\r\n",
+    "mqtt": "gateway_motion.json"
+  },
+  {
+    "frame": "$SW,1,ENV,11,124500,2350,7410,0,1250,11*454E\r\n",
+    "mqtt": "gateway_environment.json"
+  },
+  {
+    "frame": "$SW,1,HB,12,125000,34968,1*A092\r\n",
+    "mqtt": "gateway_heartbeat.json"
+  },
+  {
+    "frame": "$SW,1,MOT,13,124000,0,0,0,0,16,1,2*CF3C\r\n",
+    "mqtt": "gateway_motion_invalid.json"
+  },
+  {
+    "frame": "$SW,1,ENV,14,129500,-125,6000,3050,1024,15*38AB\r\n",
+    "mqtt": "gateway_environment_valid.json"
+  },
+  {
+    "frame": "$SW,1,MOT,15,130000,57,155,1800,-3600,7,2,3*F5C8\r\n",
+    "mqtt": "gateway_motion_event.json"
+  },
+  {
+    "error": "crc_errors",
+    "frame": "$SW,1,MOT,10,124000,12,44,1500,-3200,4,1,2*110C\r\n"
+  },
+  {
+    "error": "framing_errors",
+    "frame": "$SW,1,ENV,16,130500,2400,5000,4096,0,15*B9FD\r\n"
+  }
+]

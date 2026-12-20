@@ -42,6 +42,8 @@ struct MotionWindow {
     let measurements: Measurements?
     let issue: Issue?
     let vibrating: Bool?
+    var impactEvents: UInt32 = 0
+    var vibrationEvents: UInt32 = 0
     var sampleCount = 0
     var expectedSamples = 0
     var maximumSampleGap: TimeInterval = 0
@@ -75,6 +77,8 @@ struct MotionProcessor {
     private var aboveThreshold = 0
     private var belowThreshold = 0
     private var vibrating: Bool?
+    private var impactEvents: UInt32 = 0
+    private var vibrationEvents: UInt32 = 0
 
     init(requestedHz: Int, rules: MotionRules = MotionRules()) {
         self.rules = rules
@@ -175,7 +179,10 @@ struct MotionProcessor {
         aboveThreshold = rms >= Double(rules.triggerMillig) / 1000 ? min(rules.triggerSeconds, aboveThreshold + 1) : 0
         belowThreshold = rms <= Double(rules.releaseMillig) / 1000 ? min(rules.releaseSeconds, belowThreshold + 1) : 0
         if vibrating == nil || belowThreshold == rules.releaseSeconds { vibrating = false }
-        if aboveThreshold == rules.triggerSeconds { vibrating = true }
+        if aboveThreshold == rules.triggerSeconds && vibrating != true {
+            vibrating = true
+            vibrationEvents &+= 1
+        }
 
         // Core Motion gravity points down. Use its opposite so face-up is level.
         let up = gravity * -1
@@ -188,6 +195,7 @@ struct MotionProcessor {
             pitch: hasOrientation ? atan2(-up.x, hypot(up.y, up.z)) * 180 / .pi : nil,
             impact: peak >= Double(rules.impactMillig) / 1000
         )
+        if measurements.impact { impactEvents &+= 1 }
         return window(end: end, measurements: measurements, issue: nil)
     }
 
@@ -195,6 +203,7 @@ struct MotionProcessor {
         end: TimeInterval?, measurements: MotionWindow.Measurements?, issue: MotionWindow.Issue?
     ) -> MotionWindow {
         MotionWindow(endTimestamp: end, measurements: measurements, issue: issue, vibrating: vibrating,
+                     impactEvents: impactEvents, vibrationEvents: vibrationEvents,
                      sampleCount: samples, expectedSamples: requestedHz, maximumSampleGap: maximumSampleGap)
     }
 
