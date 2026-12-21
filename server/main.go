@@ -27,6 +27,9 @@ type stats struct {
 	start                                                                                                                 time.Time
 }
 type app struct {
+	inventory inventory
+	assessMu  sync.Mutex
+	envCache  map[string]*envSeries
 	profiles  calibration.Catalog
 	locations mapSettings
 	intervals map[string]cadence
@@ -184,13 +187,27 @@ func main() {
 	if strings.ContainsAny(prefix, "+#") || strings.HasSuffix(prefix, "/") {
 		log.Fatal("invalid SW_PREFIX")
 	}
-	opts := options()
 	db, e := openStore(env("DB", "slopewatch.db"), days)
 	if e != nil {
 		log.Fatal(e)
 	}
 	defer db.close()
 	a := &app{db: db, prefix: prefix, queue: make(chan sample, 512), stats: stats{start: time.Now()}}
+	a.inventory, e = loadSites(env("SITES", ""))
+	if e != nil {
+		log.Fatalf("SW_SITES: %v", e)
+	}
+	if len(os.Args) > 1 {
+		result, err := a.baselineCommand(os.Args[1:], now())
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	opts := options()
 	a.profiles, e = calibration.Load(env("CALIBRATION", ""))
 	if e != nil {
 		log.Fatalf("SW_CALIBRATION: %v", e)
@@ -215,6 +232,11 @@ func main() {
 		log.Fatal(e)
 	}
 	done := make(chan struct{})
+	if env("SITES", "") != "" {
+		if e = a.reconcile(now()); e != nil {
+			log.Fatal(e)
+		}
+	}
 	go a.write(done)
 	disconnected := make(chan struct{})
 	go func() { defer close(disconnected); a.broker(ctx, opts) }()

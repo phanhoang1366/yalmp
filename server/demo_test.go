@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"strconv"
 	"strings"
@@ -62,6 +63,19 @@ func TestGenerateDemo(t *testing.T) {
 	// Two observation clocks, different cadences and a deliberate outage.
 	for _, source := range []string{"gateway_motion", "ios_motion"} {
 		s := fixture(t, source)
+		config, err := loadSites("deploy/sites.example.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, member := config.find(s.node)
+		ref := reference{Start: at - 220000, First: at - 339000, Last: at - 220000, Samples: 120, Coverage: 1, Session: "shared", Limits: config.Settings}
+		data, err := json.Marshal(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.writer.Exec("INSERT INTO baselines(node,site,installation,start,reference) VALUES(?,?,?,?,?)", s.node, id, member.Installation, ref.Start, string(data)); err != nil {
+			t.Fatal(err)
+		}
 		for i := 0; i < 180; i++ {
 			if i > 80 && i < 100 || s.source == "gateway" && i%2 == 1 {
 				continue

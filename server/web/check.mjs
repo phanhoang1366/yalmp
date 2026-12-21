@@ -97,6 +97,19 @@ try {
       for (const id of ["duo-s-01", "iphone6s-01"])
         assert((await overview.locator("output").innerText()).includes(id));
       await check("compare");
+      if (process.env.SW_SITES) {
+        await page.locator("#sites").getByText("Experimental slope").waitFor();
+        const metric = overview.locator("select").nth(1);
+        await metric.selectOption("inclination_deg");
+        await overview
+          .locator('path.series1[fill="none"]')
+          .waitFor({ state: "attached" });
+        await check("inclination");
+        await metric.selectOption("peak_g");
+        await overview
+          .locator('path.series1[fill="none"]')
+          .waitFor({ state: "attached" });
+      }
       await page.locator("#inventorySwitch").click();
       await page.locator("#mapInventory .tileError").waitFor();
       assert(tiles > 0);
@@ -200,6 +213,17 @@ try {
           /Provisional/,
         );
         const channel = page.locator("#history select").nth(1);
+        if (process.env.SW_SITES) {
+          await page
+            .locator("#assessment")
+            .getByText("Reference roll / pitch")
+            .waitFor();
+          await channel.selectOption("inclination_deg");
+          await page.locator("#history svg").waitFor();
+          assert(await page.locator("#history .exports").isHidden());
+          await page.locator("#assessment").scrollIntoViewIfNeeded();
+          await check("reference");
+        }
         await channel.selectOption("rain_state");
         await svg.waitFor();
         assert.match(

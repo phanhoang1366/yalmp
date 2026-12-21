@@ -96,7 +96,7 @@ export class HistoryChart {
       : [this.node.value];
   }
   private configure() {
-    this.fields = this.comparing ? metrics : [motion];
+    this.fields = this.comparing ? [...metrics, ...this.extra] : [motion];
     choices(
       this.field,
       this.fields.map(([v, label]) => [v, label]),
@@ -160,6 +160,7 @@ export class HistoryChart {
   private status: HTMLElement;
   private inspect: HTMLElement;
   private fields: Field[] = [];
+  private extra: Field[] = [];
   private stations: Station[] = [];
   private time = 0;
   private until = 0;
@@ -217,6 +218,7 @@ export class HistoryChart {
   }
   update(stations: Station[], fields: Field[], time: number, failed: boolean) {
     this.stations = stations;
+    this.extra = fields;
     this.time = time;
     this.failed = failed;
     this.fields = this.overview
@@ -277,7 +279,7 @@ export class HistoryChart {
         return (
           (field === "rain_state" || field === "soil_relative_percent"
             ? latest?.ENV
-            : field === "motion"
+            : field === "motion" || field === "inclination_deg"
               ? latest?.MOT
               : Object.values(latest ?? {}).find((r) => field in r.data)
           )?.seen ?? 0
@@ -285,6 +287,7 @@ export class HistoryChart {
       })
       .join("/");
     const exports = this.root.querySelector<HTMLElement>(".exports")!;
+    exports.hidden = field === "inclination_deg";
     if (!this.overview) {
       if (exports.childElementCount !== names.length)
         exports.replaceChildren(
@@ -490,18 +493,19 @@ export class HistoryChart {
     };
     const series = this.lines.map((line, index) => {
       const n = this.stations.find((s) => s.node === line.node);
-      const kind = event
-        ? "MOT"
-        : unit === "%" && line.field === "battery_pct"
-          ? "HEALTH"
-          : [
-                "latitude_deg",
-                "longitude_deg",
-                "altitude_m",
-                "horizontal_accuracy_m",
-              ].includes(line.field)
-            ? "POS"
-            : "ENV";
+      const kind =
+        event || line.field === "inclination_deg"
+          ? "MOT"
+          : unit === "%" && line.field === "battery_pct"
+            ? "HEALTH"
+            : [
+                  "latitude_deg",
+                  "longitude_deg",
+                  "altitude_m",
+                  "horizontal_accuracy_m",
+                ].includes(line.field)
+              ? "POS"
+              : "ENV";
       const ttl = n?.latest[kind]?.ttl_ms ?? (kind === "MOT" ? 5000 : 15000);
       const gap = Math.max(
         2.5 * Math.ceil(this.span / 500),
@@ -533,7 +537,13 @@ export class HistoryChart {
               ? p.value
                 ? "Wet"
                 : "Dry"
-              : (soil ? p.value.toFixed(1) : p.value) + " " + unit),
+              : (soil
+                  ? p.value.toFixed(1)
+                  : line.field === "inclination_deg"
+                    ? p.value.toFixed(2)
+                    : p.value) +
+                " " +
+                unit),
         );
       });
       parts.push(
@@ -580,7 +590,7 @@ export class HistoryChart {
     const legend = series
       .map(
         ({ name, line, data }) =>
-          `<b class="${color(line)}">${name}</b>${compared ? " (" + origin(line) + ") · " + totals(line.values) : ""}${data.length ? "" : " — no readings"}`,
+          `<b class="${color(line)}">${name}</b>${compared ? " (" + origin(line) + ")" + (event ? " · " + totals(line.values) : "") : ""}${data.length ? "" : " — no readings"}`,
       )
       .join(" · ");
     this.status.innerHTML =

@@ -1,4 +1,6 @@
 import { HistoryChart } from "./chart";
+import { renderSites, type Sites } from "./assessment";
+let sites: Sites | undefined;
 import { local } from "./time";
 import { Geography, type Provider } from "./geography";
 import { diagnostics, duration } from "./diagnostics";
@@ -42,7 +44,11 @@ export type Station = {
   meta?: { capabilities?: Record<string, boolean> };
   latest: Record<string, Reading>;
 };
-type Stats = Record<string, number> & { mqtt: boolean; maps: Provider };
+type Stats = Record<string, number> & {
+  mqtt: boolean;
+  maps: Provider;
+  sites_configured: boolean;
+};
 type MotionEvent = {
   node: string;
   at: number;
@@ -394,9 +400,10 @@ function render() {
       ]),
       "No recorded events.",
     );
+    renderSites(el("sites"), sites);
     overviewChart.update(
       nodes.filter((n) => available(n).includes("peak_g")),
-      [],
+      sites?.sites.length ? [inclination] : [],
       stats.now,
       failed,
     );
@@ -414,15 +421,22 @@ function render() {
     if (nodes.some((n) => n.node === target)) station.value = target;
     const n = nodes.find((n) => n.node === station.value);
     geography.details(n);
+    renderSites(el("assessment"), n ? sites : undefined, n?.node);
     const keys = n ? available(n) : [];
     detailChart.update(
       n ? [n] : [],
-      keys.map((k) => [
-        k,
-        fields[k][2] + " (" + fields[k][3] + ")",
-        fields[k][3],
-        fields[k][4],
-      ]),
+      keys
+        .map<[string, string, string, number]>((k) => [
+          k,
+          fields[k][2] + " (" + fields[k][3] + ")",
+          fields[k][3],
+          fields[k][4],
+        ])
+        .concat(
+          n && sites?.assessments[n.node] && keys.includes("peak_g")
+            ? [inclination]
+            : [],
+        ),
       stats.now,
       failed,
     );
@@ -476,6 +490,12 @@ async function get<T>(path: string, timeout = 8000): Promise<T> {
     clearTimeout(timer);
   }
 }
+const inclination: [string, string, string, number] = [
+  "inclination_deg",
+  "Relative inclination (°)",
+  "°",
+  2,
+];
 let timer = 0,
   polling = false;
 async function poll() {
@@ -493,6 +513,9 @@ async function poll() {
       list.push(...next);
     }
     events = await get<MotionEvent[]>("events");
+    sites = s.sites_configured
+      ? await get<Sites>("sites").catch(() => undefined)
+      : { sites: [], assessments: {} };
     nodes = list;
     stats = s;
     receivedAt = Date.now();

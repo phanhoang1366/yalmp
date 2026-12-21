@@ -2,6 +2,8 @@
 
 One Go service subscribes to [MQTT v1](../common/mqtt-v1.md), stores history in SQLite and serves a read-only API. The dashboard build adds the web assets. Both builds embed the same migrations. Run **one** instance against a database and give it a unique MQTT client ID. The [protocol audit](../docs/protocol-audit.md) explains the publisher clocks and limits.
 
+See [experimental site assessment](assessment.md) for optional site membership, installation references, feature definitions and the adjustable platform procedure.
+
 ## Build and verify
 
 Use Go 1.25 or later. For the dashboard use Node 22.12+ and npm. Run these commands in `server/`.

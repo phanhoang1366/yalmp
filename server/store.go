@@ -43,11 +43,11 @@ func openStore(path string, days int) (*store, error) {
 	if e = w.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return nil, e
 	}
-	if version > 1 {
+	if version > 2 {
 		return nil, errors.New("newer database version")
 	}
-	if version == 0 {
-		script, e := migrations.ReadFile("migrations/001.sql")
+	for ; version < 2; version++ {
+		script, e := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", version+1))
 		if e != nil {
 			return nil, e
 		}

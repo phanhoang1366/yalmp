@@ -1,0 +1,14 @@
+{
+  "settings": {
+    "baseline_s": 120, "baseline_coverage": 0.95, "max_rms_g": 0.015,
+    "max_peak_g": 0.050, "max_spread_deg": 0.5, "return_band_deg": 0.5,
+    "recent_s": 10, "short_s": 60, "long_s": 600, "events_s": 300,
+    "feature_coverage": 0.8
+  },
+  "sites": [
+    {"id":"lab-01","name":"Experimental slope","nodes":[
+      {"id":"duo-s-01","role":"stationary","installation":"board-1"},
+      {"id":"iphone6s-01","role":"stationary","installation":"board-1"}
+    ]}
+  ]
+}

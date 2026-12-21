@@ -1,3 +1,13 @@
+.assessments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: 1rem 2rem;
+  overflow-wrap: anywhere;
+}
+.assessments dl {
+  margin: 0.3rem 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
 :root {
   color-scheme: light dark;
   --ink: #192831;

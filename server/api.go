@@ -17,6 +17,7 @@ func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/system", a.system)
 	mux.HandleFunc("GET /api/v1/nodes", a.nodes)
+	mux.HandleFunc("GET /api/v1/sites", a.sites)
 	mux.HandleFunc("GET /api/v1/events", a.events)
 	mux.HandleFunc("GET /api/v1/history", a.history)
 	mux.HandleFunc("GET /api/v1/track", a.track)
@@ -55,7 +56,8 @@ func (a *app) system(w http.ResponseWriter, r *http.Request) {
 	}
 	uptime := time.Since(a.start).Seconds()
 	reply(w, object{
-		"now": now(), "mqtt": a.online.Load(), "connection_errors": a.connectErrors.Load(),
+		"sites_configured": len(a.inventory.Sites) > 0,
+		"now":              now(), "mqtt": a.online.Load(), "connection_errors": a.connectErrors.Load(),
 		"received": a.received.Load(), "messages_per_second": float64(a.received.Load()) / max(1, uptime),
 		"stored": a.stored.Load(), "duplicates": a.duplicates.Load(), "expired": a.expired.Load(),
 		"conflicts": a.conflicts.Load(), "malformed": a.malformed.Load(), "unsupported": a.unsupported.Load(),
@@ -123,18 +125,10 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 			last[str(v["field"])] = v["at"]
 		}
 		n["last_valid"] = last
-		for _, k := range []string{"HB", "HEALTH", "MOT", "ENV", "POS"} {
-			rows, e := query(ctx, tx, `SELECT at,seen,stamp,basis,session,gateway,mode,seq,tick,data,impacts,vibrations FROM readings
- WHERE node=? AND kind=? AND suspect=0 AND repeated=0 ORDER BY at DESC, extended DESC, id DESC LIMIT 1`, n["node"], k)
-			if e != nil {
-				reply(w, nil, e)
-				return
-			}
-			if len(rows) > 0 {
-				latest[k] = rows[0]
-			}
+		if e = a.latestReadings(ctx, tx, n, latest, t); e != nil {
+			reply(w, nil, e)
+			return
 		}
-		applyFreshness(n, latest, t, a.intervals[str(n["node"])])
 		if n["source"] == "gateway" && latest["ENV"] != nil {
 			if e = a.calibrateLatest(ctx, tx, str(n["node"]), latest["ENV"]); e != nil {
 				reply(w, nil, e)
@@ -185,7 +179,8 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 	from, e1 := strconv.ParseInt(q.Get("from"), 10, 64)
 	to, e2 := strconv.ParseInt(q.Get("to"), 10, 64)
 	sensor := derivedFields[field]
-	if !nodeID.MatchString(node) || (channels[field] == "" && sensor == "") || e1 != nil || e2 != nil || from < 0 || to <= from || to-from > 7*day {
+	inclination := field == "inclination_deg" && !strings.HasSuffix(r.URL.Path, ".csv")
+	if !nodeID.MatchString(node) || (channels[field] == "" && sensor == "" && !inclination) || e1 != nil || e2 != nil || from < 0 || to <= from || to-from > 7*day {
 		http.Error(w, "invalid node, field or range", 400)
 		return
 	}
@@ -205,6 +200,11 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		width = v
+	}
+	if inclination {
+		data, err := a.inclinationHistory(r.Context(), node, from, to, width)
+		reply(w, data, err)
+		return
 	}
 	if sensor != "" {
 		data, err := a.calibratedHistory(r.Context(), node, sensor, from, to, width)
@@ -357,4 +357,19 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 		panic(http.ErrAbortHandler)
 	}
 	out.Flush()
+}
+
+func (a *app) latestReadings(ctx context.Context, tx *sql.Tx, n object, latest map[string]object, t int64) error {
+	for _, k := range []string{"HB", "HEALTH", "MOT", "ENV", "POS"} {
+		rows, e := query(ctx, tx, `SELECT at,seen,stamp,basis,session,gateway,mode,seq,tick,data,impacts,vibrations FROM readings
+ WHERE node=? AND kind=? AND suspect=0 AND repeated=0 ORDER BY at DESC, extended DESC, id DESC LIMIT 1`, n["node"], k)
+		if e != nil {
+			return e
+		}
+		if len(rows) > 0 {
+			latest[k] = rows[0]
+		}
+	}
+	applyFreshness(n, latest, t, a.intervals[str(n["node"])])
+	return nil
 }
