@@ -185,7 +185,11 @@ func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t i
 		out["age_s"] = (t - b.Start) / 1000
 		out["baseline_state"] = "available"
 	}
-	if r["stale"] == true || last < n.since {
+	if last < n.since {
+		out["state"] = "awaiting_measurement"
+		return out, nil
+	}
+	if r["stale"] == true {
 		return out, nil
 	}
 	s := a.inventory.Settings
@@ -212,6 +216,28 @@ func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t i
 	}
 	if len(points) == 0 {
 		return object{"state": "portable"}, nil
+	}
+	// The first counter difference after downtime may include the entire
+	// experiment. Establish a new counter origin per session in this view only.
+	if n.since > 0 {
+		seen := map[string]bool{}
+		for i, p := range points {
+			if !p.valid || seen[p.session] {
+				continue
+			}
+			seen[p.session] = true
+			if p.impacts == 0 && p.starts == 0 {
+				continue
+			}
+			var prior bool
+			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM readings WHERE node=? AND kind='MOT' AND session=? AND valid=1 AND suspect=0 AND repeated=0 AND at>=? AND at<?)`, n.ID, p.session, n.since, p.at).Scan(&prior); e != nil {
+				return nil, e
+			}
+			if !prior {
+				points[i].impacts = 0
+				points[i].starts = 0
+			}
+		}
 	}
 	p := points[len(points)-1]
 	limits := s

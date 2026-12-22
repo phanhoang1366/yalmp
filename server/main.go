@@ -27,6 +27,7 @@ type stats struct {
 	start                                                                                                                 time.Time
 }
 type app struct {
+	admin     adminAccess
 	inventory inventory
 	assessMu  sync.Mutex
 	envCache  map[string]*envSeries
@@ -198,7 +199,11 @@ func main() {
 		log.Fatalf("SW_SITES: %v", e)
 	}
 	if len(os.Args) > 1 {
-		result, err := a.baselineCommand(os.Args[1:], now())
+		command := a.baselineCommand
+		if os.Args[1] == "maintenance" {
+			command = a.maintenanceCommand
+		}
+		result, err := command(os.Args[1:], now())
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -206,6 +211,10 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	}
+	a.admin, e = readAdmin()
+	if e != nil {
+		log.Fatal(e)
 	}
 	opts := options()
 	a.profiles, e = calibration.Load(env("CALIBRATION", ""))

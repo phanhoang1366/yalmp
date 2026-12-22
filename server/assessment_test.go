@@ -368,7 +368,7 @@ func TestEnvironmentalFeatures(t *testing.T) {
 			t.Fatal(e)
 		}
 		defer tx.Rollback()
-		pts, e := a.series(context.Background(), tx, late.node, base+3600000)
+		pts, e := a.series(context.Background(), tx, late.node, base+3600000, 0)
 		if e != nil {
 			t.Fatal(e)
 		}

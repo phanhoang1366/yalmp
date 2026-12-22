@@ -1,6 +1,8 @@
 # SlopeWatch history
 
-One Go service subscribes to [MQTT v1](../common/mqtt-v1.md), stores history in SQLite and serves a read-only API. The dashboard build adds the web assets. Both builds embed the same migrations. Run **one** instance against a database and give it a unique MQTT client ID. The [protocol audit](../docs/protocol-audit.md) explains the publisher clocks and limits.
+One Go service subscribes to [MQTT v1](../common/mqtt-v1.md), stores history in SQLite and serves an API that defaults to read-only. The dashboard build adds the web assets. Both builds embed the same migrations. Run **one** instance against a database and give it a unique MQTT client ID. The [protocol audit](../docs/protocol-audit.md) explains the publisher clocks and limits.
+
+See [node maintenance](maintenance.md) for the local CLI, interval and assessment behavior, and optional authenticated dashboard writes. Back up the database before upgrading to schema 3.
 
 See [experimental site assessment](assessment.md) for optional site membership, installation references, feature definitions and the adjustable platform procedure.
 
@@ -69,7 +71,7 @@ Stationary fixes can drift. Only portable mode offers **Show path** and **Follow
 1. Configure a dedicated broker reader with subscribe access to the four [v1 filters](../common/mqtt-v1.md). Restrict publishers to their own node IDs. Use unique station IDs across sites. Enforce payload and connection limits at the broker. The application checks a 32 KiB payload limit after delivery to the client library.
 2. Install the chosen binary with mode 0755. Copy [the environment template](deploy/slopewatch.env.example) to `/etc/slopewatch/slopewatch.env`, owned by root with mode 0600. Set the broker hostname, credentials and client ID there. Use the full topic prefix ending in `nodes` without a trailing slash. The default broker is `ssl://localhost:8883`. TLS verifies host and system roots, or a PEM bundle at SW_CA if set. Make the CA readable by the dynamic service user. Use `tcp://` only for isolated local tests. SW_DAYS accepts 1–3650 and defaults to 30. The default database outside systemd is `./slopewatch.db`.
 3. Install [the unit](deploy/slopewatch.service) in `/etc/systemd/system/`. Run `sudo systemctl daemon-reload` and `sudo systemctl enable --now slopewatch`. The unit creates a private state directory. Check `journalctl -u slopewatch` and `curl -fsS http://127.0.0.1:8080/api/v1/system`. Verify MQTT is connected, stored increases and rejects, conflicts and write failures stay low.
-4. Keep the listener on loopback. There is **no application authentication**. The API, dashboard, CSV, database and backups may expose position history. Use a dedicated HTTPS virtual host with restricted access. Adapt [the Nginx example](deploy/nginx.conf) to existing certificates and an operator-managed password file readable by Nginx. Protect every path, including assets and API. Run `sudo nginx -t` before reloading. Verify anonymous requests receive 401 and authenticated requests succeed. Limit administrative access, proxy logs and backup retention. Revoking a phone's publication consent stops future publication only.
+4. Keep the listener on loopback. Nginx authenticates readers. The API, dashboard, CSV, database and backups may expose position history. Use a dedicated HTTPS virtual host with restricted access. Adapt [the Nginx example](deploy/nginx.conf) to existing certificates and an operator-managed password file readable by Nginx. Protect every path, including assets and API. Run `sudo nginx -t` before reloading. Verify anonymous requests receive 401 and authenticated requests succeed. Limit administrative access, proxy logs and backup retention. Revoking a phone's publication consent stops future publication only.
 5. For upgrades, stop the service, save the old executable and a consistent backup of the state directory including any WAL files, then install the new binary. Run daemon-reload for unit changes, start and verify health, inventory and history. Startup migrates by SQLite user_version in a transaction and refuses a newer schema. To roll back across schema changes, stop and restore both binary and matching backup. Account for any observations received after the backup.
 
 ## Delivery, ordering and retention
@@ -81,13 +83,15 @@ Stationary fixes can drift. Only portable mode offers **Show path** and **Follow
 * Valid motion snapshots sharing a session and extended tick contribute once. Uptime is extended by nearest signed modular difference, ambiguous for gaps beyond half a uint32 cycle. Invalid windows preserve quality. Counter deltas use valid capture order, establish a baseline each session, handle wrap and ignore backward half-range changes. Late inserts recompute the next valid delta. Without counters, impact flags and observed vibration starts are candidates. An event time indicates when a change was observed. A gap can hide actual onset and several counts. No incident grouping or alerts are inferred.
 * Every ten seconds, cleanup removes up to 2,000 expired rows per history, identity and conflict table. History and last-valid times use SW_DAYS. Old arrivals outside retention are counted and skipped. Identity digests survive for SW_DAYS + 7 days from receipt. Conflicts expire after 7 days. Node inventory and most recently observed controls persist. Readings keep selected envelope fields and the measurement or diagnostic object with typed generated columns. No full telemetry envelope archive is kept. SQLite reuses freed pages. Monitor filesystem space separately.
 
-## Read-only API v1
+## API v1 reads
 
 GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherwise. Arrays can be empty. Error codes include 400 for invalid parameters, 413 for oversized exports and 503 for busy or unavailable reads. Database requests have a 20 s deadline. Reduce the range if downloads time out.
 
 | Path | Result |
 |---|---|
 | `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue and database bytes |
+| `sites` | Site inventory, availability summaries and individual [assessment measurements](assessment.md) |
+| `nodes/{id}/maintenance` | Current interval or null. See [maintenance](maintenance.md) for optional authorized PUT and DELETE requests. |
 | `nodes?after=ID` | Up to 100 nodes sorted by exact ID, exclusive cursor. Includes metadata and capabilities, status and observation times, last non-control receipt, diagnostic state, last_valid times and latest by kind with source stamp, basis, session, sequence, data and stale flag. Dashboard reads up to 1,000 nodes. |
 | `track?node=ID&from=MS&to=MS` | Portable positions only, [from,to), at most seven days. Each point contains at, lat, lon, session and break. At most 1,001 paired fixes, retaining the last fix per epoch-aligned bucket. Optional width in ms must be at least ceil(span/1000) and at most seven days. A break starts a new segment. |
 | `events` | Last 50 observed motion counter changes across nodes, newest first, with peak and counts |

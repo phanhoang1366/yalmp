@@ -17,6 +17,9 @@ func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/system", a.system)
 	mux.HandleFunc("GET /api/v1/nodes", a.nodes)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/v1/nodes/{node}/maintenance", a.maintenanceHTTP)
+	}
 	mux.HandleFunc("GET /api/v1/sites", a.sites)
 	mux.HandleFunc("GET /api/v1/events", a.events)
 	mux.HandleFunc("GET /api/v1/history", a.history)
@@ -56,8 +59,9 @@ func (a *app) system(w http.ResponseWriter, r *http.Request) {
 	}
 	uptime := time.Since(a.start).Seconds()
 	reply(w, object{
-		"sites_configured": len(a.inventory.Sites) > 0,
-		"now":              now(), "mqtt": a.online.Load(), "connection_errors": a.connectErrors.Load(),
+		"sites_configured":       len(a.inventory.Sites) > 0,
+		"can_manage_maintenance": a.admin.authorized(r),
+		"now":                    now(), "mqtt": a.online.Load(), "connection_errors": a.connectErrors.Load(),
 		"received": a.received.Load(), "messages_per_second": float64(a.received.Load()) / max(1, uptime),
 		"stored": a.stored.Load(), "duplicates": a.duplicates.Load(), "expired": a.expired.Load(),
 		"conflicts": a.conflicts.Load(), "malformed": a.malformed.Load(), "unsupported": a.unsupported.Load(),
@@ -113,6 +117,12 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 	}
 	t := now()
 	for _, n := range list {
+		m, _, err := maintenanceAt(ctx, tx, str(n["node"]), t)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		n["maintenance"] = m
 		latest := map[string]object{}
 		n["latest"] = latest
 		valid, e := query(ctx, tx, "SELECT field,at FROM last_valid WHERE node=?", n["node"])

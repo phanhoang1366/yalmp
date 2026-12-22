@@ -1,5 +1,6 @@
 import { HistoryChart } from "./chart";
 import { renderSites, type Sites } from "./assessment";
+import { maintenanceLabel, management, type Maintenance } from "./maintenance";
 let sites: Sites | undefined;
 import { local } from "./time";
 import { Geography, type Provider } from "./geography";
@@ -34,6 +35,7 @@ export type Reading = {
   data: Record<string, unknown>;
 };
 export type Station = {
+  maintenance?: Maintenance | null;
   installation?: [number, number];
   node: string;
   site: string;
@@ -48,6 +50,7 @@ type Stats = Record<string, number> & {
   mqtt: boolean;
   maps: Provider;
   sites_configured: boolean;
+  can_manage_maintenance: boolean;
 };
 type MotionEvent = {
   node: string;
@@ -386,7 +389,15 @@ function render() {
         age(n.last_seen),
         summary(n, "MOT"),
         summary(n, "ENV"),
-        reporting(n) + "<small>" + faults(n) + "</small>",
+        (n.maintenance
+          ? escapeText(maintenanceLabel(n.maintenance)) +
+            "<small>" +
+            escapeText(n.state) +
+            "</small>"
+          : reporting(n)) +
+          "<small>" +
+          faults(n) +
+          "</small>",
       ]),
       "No nodes have reported.",
     );
@@ -400,7 +411,7 @@ function render() {
       ]),
       "No recorded events.",
     );
-    renderSites(el("sites"), sites);
+    renderSites(el("sites"), failed ? undefined : sites);
     overviewChart.update(
       nodes.filter((n) => available(n).includes("peak_g")),
       sites?.sites.length ? [inclination] : [],
@@ -420,6 +431,7 @@ function render() {
     const target = location.hash.split("/")[1];
     if (nodes.some((n) => n.node === target)) station.value = target;
     const n = nodes.find((n) => n.node === station.value);
+    management(n, stats.can_manage_maintenance, failed, poll);
     geography.details(n);
     renderSites(el("assessment"), n ? sites : undefined, n?.node);
     const keys = n ? available(n) : [];
@@ -497,9 +509,14 @@ const inclination: [string, string, string, number] = [
   2,
 ];
 let timer = 0,
-  polling = false;
+  polling = false,
+  refreshPending = false;
 async function poll() {
-  if (polling) return;
+  if (polling) {
+    refreshPending = true;
+    return;
+  }
+  refreshPending = false;
   clearTimeout(timer);
   polling = true;
   try {
@@ -515,7 +532,7 @@ async function poll() {
     events = await get<MotionEvent[]>("events");
     sites = s.sites_configured
       ? await get<Sites>("sites").catch(() => undefined)
-      : { sites: [], assessments: {} };
+      : { sites: [], assessments: {}, summaries: {}, at: s.now };
     nodes = list;
     stats = s;
     receivedAt = Date.now();
@@ -526,7 +543,10 @@ async function poll() {
     el("sync").textContent = "Update failed";
   } finally {
     polling = false;
-    timer = window.setTimeout(poll, document.hidden ? 30000 : 3000);
+    timer = window.setTimeout(
+      poll,
+      refreshPending ? 0 : document.hidden ? 30000 : 3000,
+    );
   }
   render();
 }

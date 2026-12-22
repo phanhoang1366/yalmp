@@ -72,19 +72,23 @@ func (a *app) anchor(ctx context.Context, tx *sql.Tx, node string, before int64)
 }
 
 func (a *app) prepareCalibration(ctx context.Context, tx *sql.Tx, node, sensor string, from int64) (*evaluator, error) {
+	return a.prepareCalibrationSince(ctx, tx, node, sensor, from, 0)
+}
+
+func (a *app) prepareCalibrationSince(ctx context.Context, tx *sql.Tx, node, sensor string, from, since int64) (*evaluator, error) {
 	d := &evaluator{profiles: a.profiles, node: node, sensor: sensor}
 	if sensor != "rain" {
 		return d, nil
 	}
 	p := a.profiles.At(node, sensor, from)
-	if p == nil || p.Effective.UnixMilli() == from {
+	if p == nil || p.Effective.UnixMilli() == from || from <= since {
 		return d, nil
 	}
 	start, _, e := a.anchor(ctx, tx, node, from)
 	if e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at,extended,id", node, start, from)
+	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at,extended,id", node, max(start, since), from)
 	if e != nil {
 		return nil, e
 	}

@@ -40,6 +40,36 @@
             <select id="station"></select
           ></label>
         </div>
+        <div id="management" hidden>
+          <h2>Node management</h2>
+          <form>
+            <strong
+              >Maintenance mode <span id="maintenanceState"></span
+            ></strong>
+            <label
+              >Duration
+              <select name="duration">
+                <option value="1h">1 hour</option>
+                <option value="6h" selected>6 hours</option>
+                <option value="12h">12 hours</option>
+                <option value="24h">24 hours</option>
+                <option value="indefinite">Until manually disabled</option>
+              </select>
+            </label>
+            <label
+              >Reason
+              <input name="reason" maxlength="160" placeholder="Optional"
+            /></label>
+            <button type="submit">Start maintenance</button>
+          </form>
+          <div id="maintenanceReason"></div>
+          <small id="maintenanceHelp"
+            >Recording continues during maintenance. If you move the node, reset
+            its baseline and establish a new one before resuming
+            assessment.</small
+          >
+          <div id="maintenanceNotice" role="status"></div>
+        </div>
         <div id="current"></div>
         <div id="assessment"></div>
         <div id="history"></div>

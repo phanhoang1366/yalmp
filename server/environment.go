@@ -15,6 +15,7 @@ type envPoint struct {
 	plate      calibration.State
 }
 type envSeries struct {
+	since  int64
 	points []envPoint
 	high   int64
 	plate  calibration.Plate
@@ -22,16 +23,19 @@ type envSeries struct {
 
 // A cursor on the SQLite row id also sees late arrivals. Rebuild in source
 // order on backfill because a changed plate transition can affect every successor.
-func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end int64) ([]envPoint, error) {
+func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since int64) ([]envPoint, error) {
 	if a.envCache == nil {
 		a.envCache = map[string]*envSeries{}
 	}
 	x := a.envCache[node]
+	if x != nil && x.since != since {
+		x = nil
+	}
 	var high int64
 	if e := tx.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM readings").Scan(&high); e != nil {
 		return nil, e
 	}
-	from := end - day
+	from := max(end-day, since)
 	if x != nil && len(x.points) > 0 {
 		last := x.points[len(x.points)-1].at
 		var late bool
@@ -45,11 +49,11 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end int64) ([
 		}
 	}
 	if x == nil {
-		d, e := a.prepareCalibration(ctx, tx, node, "rain", from)
+		d, e := a.prepareCalibrationSince(ctx, tx, node, "rain", from, since)
 		if e != nil {
 			return nil, e
 		}
-		x = &envSeries{plate: d.plate}
+		x = &envSeries{plate: d.plate, since: since}
 	}
 	if from <= end {
 		rows, e := tx.QueryContext(ctx, `SELECT at,soil_raw,rain_raw FROM readings WHERE node=? AND kind='ENV' AND gateway<>'' AND suspect=0 AND repeated=0 AND at BETWEEN ? AND ? ORDER BY at,extended,id`, node, from, end)
@@ -167,17 +171,18 @@ func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object) (
 		}
 		v := object{"at": end, "profile": p, "state": "stale"}
 		out[sensor] = v
+		if end < n.since {
+			v["state"] = "awaiting_measurement"
+			continue
+		}
 		if flags[sensor+"_raw"] == true {
 			continue
 		}
 		if points == nil {
 			var e error
-			points, e = a.series(ctx, tx, node, end)
+			points, e = a.series(ctx, tx, node, end, n.since)
 			if e != nil {
 				return nil, e
-			}
-			for len(points) > 0 && points[0].at < n.since {
-				points = points[1:]
 			}
 		}
 		v["state"] = "invalid"

@@ -140,25 +140,18 @@ func (a *app) sites(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	t := now()
 	results := map[string]object{}
+	summaries := map[string]siteSummary{}
 	for _, v := range a.inventory.Sites {
+		var summary siteSummary
 		for _, n := range v.Nodes {
-			latest := map[string]object{}
-			if e = a.latestReadings(ctx, tx, object{"node": n.ID}, latest, t); e != nil {
-				reply(w, nil, e)
-				return
-			}
-			m, e := a.movement(ctx, tx, v.ID, n, t, latest)
+			results[n.ID], e = a.assessMember(ctx, tx, v.ID, n, t, &summary)
 			if e != nil {
 				reply(w, nil, e)
 				return
 			}
-			env, e := a.environment(ctx, tx, n, latest["ENV"])
-			if e != nil {
-				reply(w, nil, e)
-				return
-			}
-			results[n.ID] = object{"movement": m, "environment": env}
 		}
+		summary.finish(len(v.Nodes))
+		summaries[v.ID] = summary
 	}
-	reply(w, object{"at": t, "sites": a.inventory.Sites, "settings": a.inventory.Settings, "assessments": results}, nil)
+	reply(w, object{"at": t, "sites": a.inventory.Sites, "settings": a.inventory.Settings, "assessments": results, "summaries": summaries}, nil)
 }

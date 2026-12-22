@@ -43,10 +43,10 @@ func openStore(path string, days int) (*store, error) {
 	if e = w.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return nil, e
 	}
-	if version > 2 {
+	if version > 3 {
 		return nil, errors.New("newer database version")
 	}
-	for ; version < 2; version++ {
+	for ; version < 3; version++ {
 		script, e := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", version+1))
 		if e != nil {
 			return nil, e
@@ -73,6 +73,9 @@ func openStore(path string, days int) (*store, error) {
 }
 func (db *store) close() { db.reader.Close(); db.writer.Close() }
 func (db *store) prune(now int64) error {
+	if _, err := db.writer.Exec("UPDATE maintenance SET ended_at=expires_at WHERE ended_at IS NULL AND expires_at<=?", now); err != nil {
+		return err
+	}
 	if _, err := db.writer.Exec("DELETE FROM last_valid WHERE at<?", now-int64(db.days)*day); err != nil {
 		return err
 	}

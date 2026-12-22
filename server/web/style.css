@@ -144,6 +144,7 @@ small {
 .line h1 {
   margin: 0 auto 0 0;
 }
+#management input,
 select {
   font: inherit;
   font-size: 1rem;
@@ -153,6 +154,40 @@ select {
   border: 1px solid var(--muted);
   border-radius: 4px;
   max-width: 100%;
+}
+#management {
+  margin-bottom: 1.2rem;
+  overflow-wrap: anywhere;
+}
+#management form,
+.siteTitle {
+  display: flex;
+  gap: 0.55rem 1rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+#management form strong,
+.siteTitle h2 {
+  margin: 0 auto 0 0;
+}
+#management form {
+  margin-bottom: 0.4rem;
+}
+#management input {
+  width: 12rem;
+  min-width: 0;
+}
+#maintenanceState {
+  font-weight: 400;
+  color: var(--muted);
+}
+.siteTitle {
+  margin: 1.8rem 0 0.5rem;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.siteNote {
+  margin: 0.4rem 0 0.8rem;
 }
 label {
   display: flex;
@@ -359,6 +394,14 @@ legend {
 }
 
 @media (max-width: 760px) {
+  #management label {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    width: 100%;
+  }
+  #management input {
+    width: 100%;
+  }
   header div {
     gap: 0.35rem;
     padding-top: 0.75rem;
