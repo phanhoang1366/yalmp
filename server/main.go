@@ -22,6 +22,7 @@ import (
 )
 
 type stats struct {
+	missingSources, invalidSources                                                                                        atomic.Int64
 	received, stored, duplicates, conflicts, expired, malformed, unsupported, mismatch, rejected, failures, connectErrors atomic.Int64
 	online                                                                                                                atomic.Bool
 	start                                                                                                                 time.Time
@@ -52,6 +53,12 @@ func (a *app) ingest(topic string, b []byte) {
 	}
 	s, e := decode(a.prefix, topic, b, now())
 	switch e {
+	case missingSource:
+		a.missingSources.Add(1)
+		a.malformed.Add(1)
+	case invalidSource:
+		a.invalidSources.Add(1)
+		a.malformed.Add(1)
 	case unsupported:
 		a.unsupported.Add(1)
 	case mismatch:

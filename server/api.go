@@ -65,6 +65,7 @@ func (a *app) system(w http.ResponseWriter, r *http.Request) {
 		"received": a.received.Load(), "messages_per_second": float64(a.received.Load()) / max(1, uptime),
 		"stored": a.stored.Load(), "duplicates": a.duplicates.Load(), "expired": a.expired.Load(),
 		"conflicts": a.conflicts.Load(), "malformed": a.malformed.Load(), "unsupported": a.unsupported.Load(),
+		"missing_source": a.missingSources.Load(), "invalid_source": a.invalidSources.Load(),
 		"topic_errors": a.mismatch.Load(), "queue": len(a.queue), "capacity": cap(a.queue),
 		"rejected": a.rejected.Load(), "database_bytes": size, "write_failures": a.failures.Load(),
 		"uptime_s": int64(uptime),
@@ -117,6 +118,11 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 	}
 	t := now()
 	for _, n := range list {
+		if n["source_inferred"] == int64(1) {
+			n["legacy_source"] = n["source"]
+			n["source"] = ""
+		}
+		delete(n, "source_inferred")
 		m, _, err := maintenanceAt(ctx, tx, str(n["node"]), t)
 		if err != nil {
 			reply(w, nil, err)
@@ -139,7 +145,7 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 			reply(w, nil, e)
 			return
 		}
-		if n["source"] == "gateway" && latest["ENV"] != nil {
+		if latest["ENV"] != nil {
 			if e = a.calibrateLatest(ctx, tx, str(n["node"]), latest["ENV"]); e != nil {
 				reply(w, nil, e)
 				return
@@ -163,7 +169,7 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 	reply(w, rows, e)
 }
 
-var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "battery_pct": "HEALTH"}
+var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "light_lux": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "battery_pct": "HEALTH"}
 
 type bucket struct {
 	Steps       []step   `json:"steps,omitempty"`
@@ -229,7 +235,7 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	stmt, e := tx.PrepareContext(r.Context(), "SELECT max(at),min("+field+"),max("+field+"),sum(impacts),sum(vibrations),count(*)-count("+field+"),sum(suspect) FROM readings WHERE node=? AND kind=? AND at>=? AND at<? HAVING count(*)>0")
+	stmt, e := tx.PrepareContext(r.Context(), "SELECT max(at),min("+field+"),max("+field+"),sum(impacts),sum(vibrations),count(*)-count("+field+"),sum(suspect) FROM readings WHERE node=? AND kind=? AND at>=? AND at<?"+fieldFilter(field)+" HAVING count(*)>0")
 	if e != nil {
 		reply(w, nil, e)
 		return
@@ -278,7 +284,7 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 		return
 	}
 	defer tx.Rollback()
-	const filter = " FROM readings WHERE node=? AND kind=? AND at>=? AND at<? ORDER BY at"
+	filter := " FROM readings WHERE node=? AND kind=? AND at>=? AND at<?" + fieldFilter(field) + " ORDER BY at"
 	argsQuery := []any{node, channels[field], from, to}
 	var oversized bool
 	e = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1"+filter+" LIMIT 1 OFFSET 650000)", argsQuery...).Scan(&oversized)
@@ -339,7 +345,7 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 		record := row[:]
 		if d != nil {
 			extra := []string{"", "", "", "", strconv.FormatBool(repeat)}
-			if !repeat && row[9] == "0" && row[5] != "" {
+			if !repeat && row[9] == "0" {
 				var raw *int
 				if x, ok := vals[10].(int64); ok {
 					v := int(x)
@@ -380,6 +386,22 @@ func (a *app) latestReadings(ctx context.Context, tx *sql.Tx, n object, latest m
 			latest[k] = rows[0]
 		}
 	}
-	applyFreshness(n, latest, t, a.intervals[str(n["node"])])
+	node := str(n["node"])
+	c := a.intervals[node]
+	if r := latest["ENV"]; r != nil {
+		if e := environmentFields(ctx, tx, node, r, t-c.limit("ENV")); e != nil {
+			return e
+		}
+	}
+	applyFreshness(n, latest, t, c)
 	return nil
+}
+
+// Only allowlisted channels reach the query builders. An omitted field is
+// unrelated to this series, while an explicit null is a missing measurement.
+func fieldFilter(field string) string {
+	if channels[field] == "ENV" {
+		return " AND json_type(data,'$." + field + "') IS NOT NULL"
+	}
+	return ""
 }

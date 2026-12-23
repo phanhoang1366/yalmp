@@ -29,6 +29,11 @@ export type Reading = {
   seq: string;
   tick: number;
   field_stale?: Record<string, boolean>;
+  fields?: Record<
+    string,
+    { at: number; value: number | null; age_ms?: number }
+  >;
+  basis: string;
   at: number;
   stale: boolean;
   session: string;
@@ -43,7 +48,7 @@ export type Station = {
   source: string;
   last_seen: number | null;
   last_valid: Record<string, number>;
-  meta?: { capabilities?: Record<string, boolean> };
+  meta?: { capabilities?: Record<string, boolean>; deployment_mode?: string };
   latest: Record<string, Reading>;
 };
 type Stats = Record<string, number> & {
@@ -77,6 +82,7 @@ const fields: Record<string, [string, string, string, string, number]> = {
   rain_raw: ["ENV", "surface_wetness", "Rain plate ADC", "counts", 0],
   soil_raw: ["ENV", "soil_moisture", "Soil ADC", "counts", 0],
   pressure_hpa: ["ENV", "pressure", "Pressure", "hPa", 2],
+  light_lux: ["ENV", "ambient_light", "Ambient light", "lx", 1],
   latitude_deg: ["POS", "location", "Latitude", "°", 5],
   longitude_deg: ["POS", "location", "Longitude", "°", 5],
   altitude_m: ["POS", "location", "Altitude", "m", 1],
@@ -193,12 +199,20 @@ const available = (n: Station) =>
       return (
         !!n.latest.ENV?.derived?.[k] && n.meta?.capabilities?.[cap] !== false
       );
-    return n.meta?.capabilities?.[cap] ?? k in (n.latest[kind]?.data ?? {});
+    const r = n.latest[kind];
+    return (
+      n.meta?.capabilities?.[cap] ??
+      (k in (r?.data ?? {}) || k in (r?.fields ?? {}) || k in n.last_valid)
+    );
   });
+function readingValue(r: Reading | undefined, k: string) {
+  const key = rawKey(k);
+  return r?.fields?.[key] ? r.fields[key].value : r?.data[key];
+}
 function value(n: Station, k: string) {
   const [kind, , , unit, precision] = fields[k],
     r = n.latest[kind],
-    v = r?.data[rawKey(k)];
+    v = readingValue(r, k);
   const result = r?.derived?.[k];
   if (result && typeof v === "number") {
     const value = result.value;
@@ -221,16 +235,24 @@ function value(n: Station, k: string) {
         ? "<small>Last valid " + age(n.last_valid[rawKey(k)]) + "</small>"
         : "")
     );
+  if (kind === "ENV" && n.last_valid[rawKey(k)])
+    return (
+      warn("Stale") +
+      "<small>Last valid " +
+      age(n.last_valid[rawKey(k)]) +
+      "</small>"
+    );
   return "No reading";
 }
 function state(n: Station, kind: string, key?: string) {
   const r = n.latest[kind];
   if (!r) return "";
   const stale = r.stale || (key && r.field_stale?.[rawKey(key)]);
+  const field = key ? r.fields?.[rawKey(key)] : undefined;
   return (
     (failed ? warn("Update failed") : stale ? warn("Stale") : "Current") +
     " · " +
-    age(r.at)
+    age(field ? field.at - (field.age_ms ?? 0) : r.at)
   );
 }
 function summary(n: Station, kind: string) {
@@ -262,13 +284,14 @@ function summary(n: Station, kind: string) {
       value(n, k) +
       (r?.field_stale?.[rawKey(k)] &&
       !r.stale &&
-      typeof r.data[rawKey(k)] === "number"
+      typeof readingValue(r, k) === "number"
         ? " " + warn("Stale")
         : ""),
   );
   if (!r) return lines.join("<br>");
   const current = keys.some(
-    (k) => typeof r.data[rawKey(k)] === "number" && !r.field_stale?.[rawKey(k)],
+    (k) =>
+      typeof readingValue(r, k) === "number" && !r.field_stale?.[rawKey(k)],
   );
   return (
     lines.join("<br>") +
@@ -293,8 +316,14 @@ function faults(n: Station) {
       (n.latest.MOT.stale ? "Vibration at last reading" : "Vibration active"),
     g.serial_connected === false && "Serial disconnected",
     g.heartbeat_missing && "Heartbeat missing",
-    !n.latest.MOT && g.motion_stale && "Motion stale",
-    !n.latest.ENV && g.environment_stale && "Environment stale",
+    !n.latest.MOT &&
+      n.meta?.capabilities?.accelerometer &&
+      g.motion_stale &&
+      "Motion stale",
+    !n.latest.ENV &&
+      available(n).some((k) => fields[k][0] === "ENV") &&
+      g.environment_stale &&
+      "Environment stale",
   ]
     .filter(Boolean)
     .map((v) => warn(String(v)))
@@ -361,6 +390,8 @@ function render() {
         Duplicates: stats.duplicates,
         "Identity conflicts": stats.conflicts,
         Malformed: stats.malformed,
+        "Missing source": stats.missing_source,
+        "Invalid or conflicting source in packet": stats.invalid_source,
         Unsupported: stats.unsupported,
         "Topic mismatches": stats.topic_errors,
         Expired: stats.expired,
@@ -471,14 +502,15 @@ function render() {
         ["Measurement", "Reading", "Freshness"],
         keys.map((k) => {
           const [kind, , title] = fields[k],
-            r = n.latest[kind];
+            r = n.latest[kind],
+            at = kind === "ENV" ? r?.fields?.[rawKey(k)]?.at : r?.at;
           return [
             title,
             value(n, k),
-            typeof r?.data[rawKey(k)] === "number"
+            typeof readingValue(r, k) === "number"
               ? state(n, kind, k)
-              : r
-                ? age(r.at)
+              : at
+                ? age(at)
                 : "Unknown",
           ];
         }),

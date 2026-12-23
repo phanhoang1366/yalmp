@@ -1,4 +1,4 @@
-// Package calibration interprets raw gateway observations at their source times.
+// Package calibration interprets raw ADC observations at their source times.
 package calibration
 
 import (

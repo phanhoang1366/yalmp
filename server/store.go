@@ -43,10 +43,10 @@ func openStore(path string, days int) (*store, error) {
 	if e = w.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return nil, e
 	}
-	if version > 3 {
+	if version > 4 {
 		return nil, errors.New("newer database version")
 	}
-	for ; version < 3; version++ {
+	for ; version < 4; version++ {
 		script, e := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", version+1))
 		if e != nil {
 			return nil, e
@@ -113,23 +113,12 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 		_, e := tx.Exec("INSERT INTO conflicts VALUES(?,?,?)", s.node, s.seen, s.hash[:])
 		return e
 	}
-	res, e := tx.Exec(`INSERT INTO nodes(node,source,site) VALUES(?,?,?)
- ON CONFLICT(node) DO UPDATE SET source=coalesce(nullif(source,''),excluded.source),site=coalesce(nullif(site,''),excluded.site)
- WHERE (source='' OR excluded.source='' OR source=excluded.source) AND (site='' OR excluded.site='' OR site=excluded.site)`, s.node, s.source, s.site)
-	if e != nil {
-		return e
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return conflict()
-	}
-	if s.kind == "meta" || s.kind == "status" {
-		c.stored++
-		_, e = tx.Exec("UPDATE nodes SET "+s.kind+"=?, "+s.kind+"_seen=? WHERE node=?", s.data, s.seen, s.node)
-		return e
-	}
+	// A conflicting retry cannot supply a new binding for a previously
+	// anonymous node. Check the digest before updating the inventory.
+	var key [sha256.Size]byte
 	if s.key != "" {
-		key := sha256.Sum256([]byte(s.node + "/" + s.key))
-		res, e = tx.Exec("INSERT INTO identities VALUES(?,?,?) ON CONFLICT DO NOTHING", key[:], s.hash[:], s.seen)
+		key = sha256.Sum256([]byte(s.node + "/" + s.key))
+		res, e := tx.Exec("INSERT INTO identities VALUES(?,?,?) ON CONFLICT DO NOTHING", key[:], s.hash[:], s.seen)
 		if e != nil {
 			return e
 		}
@@ -144,6 +133,26 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 			c.duplicates++
 			return nil
 		}
+	}
+	res, e := tx.Exec(`INSERT INTO nodes(node,source,site) VALUES(?,?,?)
+ ON CONFLICT(node) DO UPDATE SET source=excluded.source,source_inferred=0,site=coalesce(nullif(site,''),excluded.site)
+ WHERE (source_inferred=1 OR source='' OR source=excluded.source) AND (site='' OR excluded.site='' OR site=excluded.site)`, s.node, s.source, s.site)
+	if e != nil {
+		return e
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// Release the new reservation so a rejected source cannot claim a sequence.
+		if s.key != "" {
+			if _, e = tx.Exec("DELETE FROM identities WHERE key=?", key[:]); e != nil {
+				return e
+			}
+		}
+		return conflict()
+	}
+	if s.kind == "meta" || s.kind == "status" {
+		c.stored++
+		_, e = tx.Exec("UPDATE nodes SET "+s.kind+"=?, "+s.kind+"_seen=? WHERE node=?", s.data, s.seen, s.node)
+		return e
 	}
 	if s.at < s.seen-int64(db.days)*day {
 		c.expired++
@@ -169,7 +178,20 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 			}
 			if extended <= prev && (s.kind == "MOT" || s.kind == "ENV") {
 				// Invalid transmissions are quality changes, even on an old capture tick.
-				e = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM readings WHERE node=? AND kind=? AND session=? AND extended=? AND repeated=0 AND suspect=0 AND (valid=1 OR kind='ENV' AND data->>'valid_mask' IS NOT 0)) AND (json_extract(?,'$.valid') IS 1 OR ?='ENV' AND json_extract(?,'$.valid_mask') IS NOT 0)`, s.node, s.kind, s.session, extended, s.data, s.kind, s.data).Scan(&repeated)
+				const capture = `SELECT EXISTS(SELECT 1 FROM readings WHERE node=? AND kind=? AND session=? AND extended=? AND repeated=0 AND suspect=0 AND `
+				if s.kind == "MOT" {
+					e = tx.QueryRow(capture+`valid=1 AND json_extract(?,'$.valid') IS 1)`, s.node, s.kind, s.session, extended, s.data).Scan(&repeated)
+				} else if s.gateway != "" {
+					// SSP republishes entire snapshots. A cleared mask reports failure.
+					e = tx.QueryRow(capture+`data->>'valid_mask' != 0 AND json_extract(?,'$.valid_mask') != 0)`, s.node, s.kind, s.session, extended, s.data).Scan(&repeated)
+				} else {
+					// A separate channel at the same tick is new information. Preserve
+					// explicit failures even when the previous capture was valid.
+					e = tx.QueryRow(capture+`NOT EXISTS(SELECT 1 FROM json_each(?) AS incoming
+					  WHERE incoming.key IN ('temperature_c','humidity_percent','rain_raw','soil_raw','pressure_hpa','light_lux')
+					  AND (CASE WHEN incoming.type='null' THEN json_type(readings.data,'$.'||incoming.key) IS NOT 'null'
+					    ELSE json_extract(readings.data,'$.'||incoming.key) IS NULL END)))`, s.node, s.kind, s.session, extended, s.data).Scan(&repeated)
+				}
 				if e != nil {
 					return e
 				}
@@ -183,9 +205,13 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 	c.stored++
 	if !s.suspect && !repeated {
 		_, e = tx.Exec(`INSERT INTO last_valid(node,field,at)
-			SELECT ?,key,? FROM json_each(?) WHERE type IN ('real','integer')
-			AND key IN ('peak_g','rms_g','roll_deg','pitch_deg','rain_raw','soil_raw','temperature_c','humidity_percent','pressure_hpa','battery_pct','latitude_deg','longitude_deg','altitude_m','horizontal_accuracy_m')
-			ON CONFLICT(node,field) DO UPDATE SET at=excluded.at WHERE at<excluded.at`, s.node, s.at, s.data)
+			SELECT ?,key,? - CASE WHEN ?='ENV' THEN coalesce(CAST(json_extract(?, '$.'||key||'_age_s')*1000 AS INTEGER),0) ELSE 0 END
+			FROM json_each(?) WHERE type IN ('real','integer')
+			AND CASE ? WHEN 'MOT' THEN key IN ('peak_g','rms_g','roll_deg','pitch_deg')
+			  WHEN 'ENV' THEN key IN ('rain_raw','soil_raw','temperature_c','humidity_percent','pressure_hpa','light_lux')
+			  WHEN 'HEALTH' THEN key='battery_pct'
+			  WHEN 'POS' THEN key IN ('latitude_deg','longitude_deg','altitude_m','horizontal_accuracy_m') END
+			ON CONFLICT(node,field) DO UPDATE SET at=excluded.at WHERE at<excluded.at`, s.node, s.at, s.kind, s.data, s.data, s.kind)
 		if e != nil {
 			return e
 		}

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"slopewatch/internal/calibration"
 )
 
@@ -41,7 +40,7 @@ func (d *evaluator) observe(at int64, raw *int) derived {
 	return result
 }
 
-const plateRows = `SELECT at,rain_raw FROM readings WHERE node=? AND kind='ENV' AND gateway<>'' AND suspect=0 AND repeated=0 AND at>=? AND at<?`
+const plateRows = `SELECT at,rain_raw FROM readings WHERE node=? AND kind='ENV' AND json_type(data,'$.rain_raw') IS NOT NULL AND suspect=0 AND repeated=0 AND at>=? AND at<?`
 
 // A complete run of identical threshold tests is decisive in either scan
 // direction. Find the newest one, then replay forward from its earliest row.
@@ -108,26 +107,25 @@ func (a *app) calibrateLatest(ctx context.Context, tx *sql.Tx, node string, r ob
 	if len(a.profiles[node]) == 0 {
 		return nil
 	}
-	var data struct {
-		Soil *int `json:"soil_raw"`
-		Rain *int `json:"rain_raw"`
-	}
-	if e := json.Unmarshal(r["data"].(json.RawMessage), &data); e != nil {
-		return e
-	}
+	data, _ := r["fields"].(fieldSet)
 	fields, _ := r["field_stale"].(object)
-	at := r["at"].(int64)
 	values := map[string]derived{}
-	for sensor, raw := range map[string]*int{"soil": data.Soil, "rain": data.Rain} {
+	for _, sensor := range []string{"soil", "rain"} {
+		f, ok := data[sensor+"_raw"]
+		if !ok {
+			continue
+		}
+		at := f.At
 		p := a.profiles.At(node, sensor, at)
 		if p == nil {
 			continue
 		}
 		v := derived{Profile: p}
-		if raw != nil {
-			v.Outside = p.Outside(*raw)
+		if f.Value != nil {
+			raw := int(*f.Value)
+			v.Outside = p.Outside(raw)
 			if sensor == "soil" {
-				v.Value = p.RelativeSoil(*raw)
+				v.Value = p.RelativeSoil(raw)
 			} else if r["stale"] != true && fields["rain_raw"] != true {
 				_, state, e := a.anchor(ctx, tx, node, at+1)
 				if e != nil {
@@ -162,7 +160,7 @@ func (a *app) calibratedHistory(ctx context.Context, node, sensor string, from, 
 		return nil, e
 	}
 	// Only the two allowlisted sensor names reach this query.
-	rows, e := tx.QueryContext(ctx, "SELECT at,"+sensor+"_raw FROM readings WHERE node=? AND kind='ENV' AND gateway<>'' AND suspect=0 AND repeated=0 AND at>=? AND at<? ORDER BY at,extended,id", node, from, to)
+	rows, e := tx.QueryContext(ctx, "SELECT at,"+sensor+"_raw FROM readings WHERE node=? AND kind='ENV' AND suspect=0 AND repeated=0 AND at>=? AND at<?"+fieldFilter(sensor+"_raw")+" ORDER BY at,extended,id", node, from, to)
 	if e != nil {
 		return nil, e
 	}

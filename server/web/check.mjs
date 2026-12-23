@@ -42,6 +42,8 @@ try {
         phone.latest.HEALTH.data.last_pressure_age_s = 0.4869;
         phone.latest.ENV.at = Date.now() - 6000;
         phone.latest.ENV.stale = false;
+        phone.latest.ENV.fields.pressure_hpa.at = phone.latest.ENV.at;
+        phone.latest.ENV.field_stale.pressure_hpa = false;
         return route.fulfill({ response, json: nodes });
       });
       await page.goto(process.env.SW_URL || "http://127.0.0.1:18081/");
@@ -246,8 +248,45 @@ try {
       await page.locator("#location button").first().click();
       await page.locator("#location .map").waitFor();
       assert(!(await page.getByText("Show path", { exact: true }).isVisible()));
+      for (const [id, source, measurement] of [
+        ["bench-a", "ESP32", "Temperature"],
+        ["bench-b", "ESP32", "Soil ADC"],
+        ["handset-a", "Android", "Ambient light"],
+        ["handset-b", "Android", "Battery"],
+        ["bench-c", "weather.v2", "Humidity"],
+      ]) {
+        await page.locator("#station").selectOption(id);
+        await page
+          .locator("#diag-Device")
+          .getByText(source, { exact: true })
+          .first()
+          .waitFor();
+        await page
+          .locator("#current")
+          .getByText(measurement, { exact: true })
+          .first()
+          .waitFor();
+        const labels = await page
+          .locator("#history select")
+          .nth(1)
+          .textContent();
+        if (id === "bench-a")
+          assert.doesNotMatch(labels, /Roll|Peak|Pressure|Soil/);
+        if (id === "handset-a") {
+          assert.doesNotMatch(labels, /Pressure/);
+          await page
+            .locator("#history select")
+            .nth(1)
+            .selectOption("light_lux");
+          await svg.waitFor();
+          await page.locator("#current").scrollIntoViewIfNeeded();
+          await check("android");
+        }
+      }
       await page.getByRole("link", { name: "System", exact: true }).click();
       await page.getByText("Write failures").waitFor();
+        await page.getByText("Missing source", { exact: true }).waitFor();
+        await page.getByText("Invalid or conflicting source in packet").waitFor();
       await check("system");
       await page.getByRole("link", { name: "Overview", exact: true }).click();
       mode = "error";

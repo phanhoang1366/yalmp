@@ -35,7 +35,9 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 	if e := tx.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM readings").Scan(&high); e != nil {
 		return nil, e
 	}
-	from := max(end-day, since)
+	// A fresh plate observation may predate the most recent ENV packet.
+	oldest := end - day - a.intervals[node].limit("ENV")
+	from := max(oldest, since)
 	if x != nil && len(x.points) > 0 {
 		last := x.points[len(x.points)-1].at
 		var late bool
@@ -56,7 +58,7 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 		x = &envSeries{plate: d.plate, since: since}
 	}
 	if from <= end {
-		rows, e := tx.QueryContext(ctx, `SELECT at,soil_raw,rain_raw FROM readings WHERE node=? AND kind='ENV' AND gateway<>'' AND suspect=0 AND repeated=0 AND at BETWEEN ? AND ? ORDER BY at,extended,id`, node, from, end)
+		rows, e := tx.QueryContext(ctx, `SELECT at,soil_raw,rain_raw,json_type(data,'$.soil_raw') IS NOT NULL,json_type(data,'$.rain_raw') IS NOT NULL FROM readings WHERE node=? AND kind='ENV' AND suspect=0 AND repeated=0 AND at BETWEEN ? AND ? ORDER BY at,extended,id`, node, from, end)
 		if e != nil {
 			return nil, e
 		}
@@ -66,16 +68,24 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 		for rows.Next() {
 			var p envPoint
 			var soil, rain *int
-			if e = rows.Scan(&p.at, &soil, &rain); e != nil {
+			var hasSoil, hasRain bool
+			if e = rows.Scan(&p.at, &soil, &rain, &hasSoil, &hasRain); e != nil {
 				return nil, e
 			}
-			p.soil = a.profiles.At(node, "soil", p.at)
-			p.rain = a.profiles.At(node, "rain", p.at)
+			if !hasSoil && !hasRain {
+				continue
+			}
+			if hasSoil {
+				p.soil = a.profiles.At(node, "soil", p.at)
+			}
+			if hasRain {
+				p.rain = a.profiles.At(node, "rain", p.at)
+				p.plate = plate.Observe(p.rain, p.at, rain)
+			}
 			if soil != nil && p.soil != nil {
 				p.moisture = p.soil.RelativeSoil(*soil)
 				p.soilOK = true
 			}
-			p.plate = plate.Observe(p.rain, p.at, rain)
 			points = append(points, p)
 		}
 		if e = rows.Err(); e != nil {
@@ -84,7 +94,7 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 		x.points = points
 		x.plate = plate
 	}
-	for len(x.points) > 0 && x.points[0].at < end-day {
+	for len(x.points) > 0 && x.points[0].at < oldest {
 		x.points = x.points[1:]
 	}
 	x.high = high
@@ -106,6 +116,9 @@ func envWindow(points []envPoint, sec, step int64, minimum float64, soil bool) o
 	}
 	edge := min(60000, sec*100)
 	for _, p := range points[start:] {
+		if soil && p.soil == nil || !soil && p.rain == nil {
+			continue
+		}
 		ok := p.soilOK && p.soil == last.soil
 		if !soil {
 			ok = p.rain == last.rain && p.plate != calibration.Unknown
@@ -150,18 +163,23 @@ func envWindow(points []envPoint, sec, step int64, minimum float64, soil bool) o
 }
 func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object) (object, error) {
 	node := n.ID
-	if r == nil || r["gateway"] == "" || len(a.profiles[node]) == 0 {
+	if r == nil || len(a.profiles[node]) == 0 {
 		return nil, nil
 	}
-	end := r["at"].(int64)
+	data, _ := r["fields"].(fieldSet)
 	flags, _ := r["field_stale"].(object)
 	step := a.intervals[node].Env * 1000
 	if step == 0 {
 		step = 5000
 	}
 	var out object
-	var points []envPoint
+	var series []envPoint
 	for _, sensor := range []string{"soil", "rain"} {
+		field, ok := data[sensor+"_raw"]
+		if !ok {
+			continue
+		}
+		end := field.At
 		p := a.profiles.At(node, sensor, end)
 		if p == nil {
 			continue
@@ -178,14 +196,29 @@ func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object) (
 		if flags[sensor+"_raw"] == true {
 			continue
 		}
-		if points == nil {
+		if series == nil {
 			var e error
-			points, e = a.series(ctx, tx, node, end, n.since)
+			series, e = a.series(ctx, tx, node, r["at"].(int64), n.since)
 			if e != nil {
 				return nil, e
 			}
 		}
 		v["state"] = "invalid"
+		points := series
+		for len(points) > 0 {
+			first := points[0]
+			if first.at >= end-day && (sensor == "soil" && first.soil != nil || sensor == "rain" && first.rain != nil) {
+				break
+			}
+			points = points[1:]
+		}
+		for len(points) > 0 {
+			last := points[len(points)-1]
+			if last.at <= end && (sensor == "soil" && last.soil != nil || sensor == "rain" && last.rain != nil) {
+				break
+			}
+			points = points[:len(points)-1]
+		}
 		if len(points) == 0 {
 			continue
 		}
@@ -206,6 +239,9 @@ func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object) (
 				if last.plate == calibration.Wet {
 					for i := len(points) - 2; i >= 0; i-- {
 						x := points[i]
+						if x.rain == nil {
+							continue
+						}
 						if x.plate != calibration.Wet || x.rain != p || start-x.at > min(p.MaxGap, step+step/2) {
 							break
 						}

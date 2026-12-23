@@ -87,7 +87,9 @@ export function diagnostics(root: HTMLElement, n: Station) {
   const stats = h.statistics as Record<string, unknown> | undefined;
   const delivery = h.delivery as Record<string, unknown> | undefined;
   const storage = h.storage as Record<string, unknown> | undefined;
-  const ios = n.source === "ios";
+  const mostRecent = Object.values(n.latest)
+    .filter((r) => r.mode)
+    .sort((a, b) => b.at - a.at)[0];
   const calibration: Rows = [];
   for (const [key, result] of Object.entries(n.latest.ENV?.derived ?? {})) {
     const name = key === "rain_state" ? "Rain plate" : "Relative soil moisture";
@@ -107,10 +109,16 @@ export function diagnostics(root: HTMLElement, n: Station) {
   section("Device", [
     [
       "Source",
-      ios ? "iOS" : n.source === "gateway" ? "Milk-V gateway" : "Unknown",
+      new Map([
+        ["ios", "iOS"],
+        ["gateway", "Gateway"],
+        ["android", "Android"],
+        ["esp32", "ESP32"],
+      ]).get(n.source) ??
+        (n.source || "Unknown"),
     ],
     ["Site", n.site || undefined],
-    ["Deployment", latest?.mode || undefined],
+    ["Deployment", mostRecent?.mode || n.meta?.deployment_mode],
     ["Battery", h.battery_pct, "%"],
     ["Serial connected", gateway?.serial_connected],
     ["Heartbeat missing", gateway?.heartbeat_missing],
@@ -132,7 +140,7 @@ export function diagnostics(root: HTMLElement, n: Station) {
       ["Last motion age", h.last_motion_age_ms, "ms"],
       ["Motion stale", gateway?.motion_stale ?? h.motion_stale],
     ],
-    ios
+    h.motion_valid_windows !== undefined
       ? "Windows and missed samples cover this acquisition session. Rates reflect recent samples."
       : "",
   );
@@ -171,7 +179,7 @@ export function diagnostics(root: HTMLElement, n: Station) {
       ["Outbox records", storage?.pending_count],
       ["Oldest pending age", storage?.oldest_pending_age_s, "s"],
     ],
-    ios ? "Totals span the publisher lifetime. Pending is a snapshot." : "",
+    h.mqtt_pending !== undefined ? "Pending is a snapshot." : "",
   );
   section("Session information", [
     ["Acquisition session", latest?.session],

@@ -32,11 +32,12 @@ func TestGenerateDemo(t *testing.T) {
 	if _, e = db.writer.Exec(`UPDATE readings SET data=json_set(data,'$.peak_g',6.5,'$.rms_g',0), impacts=3,vibrations=1 WHERE node='demo' AND at=?`, at-30000); e != nil {
 		t.Fatal(e)
 	}
-	for _, name := range []string{"gateway_metadata", "gateway_status", "gateway_motion", "gateway_health", "gateway_environment", "ios_metadata", "ios_status", "ios_motion_invalid", "ios_health_background", "ios_environment"} {
+	for _, name := range []string{"gateway_metadata", "gateway_status", "gateway_motion", "gateway_health", "gateway_environment", "ios_metadata", "ios_status", "ios_motion_invalid", "ios_health_background", "ios_environment",
+		"android_metadata", "android_motion", "android_environment", "android_health_no_env", "esp32_metadata", "esp32_environment", "esp32_environment_analog", "future_metadata", "future_environment"} {
 		s := fixture(t, name)
 		s.at = at
 		s.seen = at
-		if s.source == "ios" || s.node == "iphone6s-01" {
+		if strings.HasPrefix(name, "ios_") {
 			s.at -= 90000
 			s.seen = s.at
 		}
@@ -77,11 +78,11 @@ func TestGenerateDemo(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := 0; i < 180; i++ {
-			if i > 80 && i < 100 || s.source == "gateway" && i%2 == 1 {
+			if i > 80 && i < 100 || s.gateway != "" && i%2 == 1 {
 				continue
 			}
 			ms := at - int64(210-i)*1000
-			if s.source == "gateway" {
+			if s.gateway != "" {
 				ms += 230
 			}
 			hit := i == 130

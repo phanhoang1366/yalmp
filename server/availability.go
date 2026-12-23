@@ -37,7 +37,7 @@ func (s *siteSummary) finish(total int) {
 // Read administrative, connectivity and feature state from one snapshot.
 // Counts use diagnostic reporting. Current measurements have their own clocks.
 func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member, t int64, s *siteSummary) (object, error) {
-	rows, e := query(ctx, tx, "SELECT node,source,meta,status,last_seen FROM nodes WHERE node=?", n.ID)
+	rows, e := query(ctx, tx, "SELECT node,meta,status,last_seen FROM nodes WHERE node=?", n.ID)
 	if e != nil {
 		return nil, e
 	}
@@ -49,17 +49,44 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 	if raw, ok := station["meta"].(json.RawMessage); ok {
 		json.Unmarshal(raw, &meta)
 	}
-	supported := func(k string) bool { ok, known := meta.Capabilities[k]; return !known || ok }
-	motionCap := n.Role == "stationary" && supported("accelerometer")
-	channels := map[string]string{"soil": "soil_moisture", "rain": "surface_wetness"}
-	expected := 0
-	for key, cap := range channels {
-		if station["source"] != "ios" && supported(cap) && a.profiles.At(n.ID, key, t) != nil {
-			expected++
+	latest := map[string]object{}
+	if e = a.latestReadings(ctx, tx, station, latest, t); e != nil {
+		return nil, e
+	}
+	// A quiet sensor remains expected while other channels keep publishing.
+	valid, e := query(ctx, tx, `SELECT field,at FROM last_valid WHERE node=? AND field IN
+		('roll_deg','pitch_deg','peak_g','rms_g','rain_raw','soil_raw')`, n.ID)
+	if e != nil {
+		return nil, e
+	}
+	observed := map[string]int64{}
+	for _, v := range valid {
+		observed[str(v["field"])] = v["at"].(int64)
+	}
+	// Preserve undiscovered stationary members in the reporting denominator.
+	// Once data arrives, missing capabilities need evidence from that channel.
+	pending := len(meta.Capabilities) == 0 && len(latest) == 0
+	fields, _ := latest["ENV"]["fields"].(fieldSet)
+	supported := func(cap, field string) bool {
+		if enabled, known := meta.Capabilities[cap]; known {
+			return enabled
+		}
+		if field == "MOT" {
+			return pending || latest["MOT"] != nil
+		}
+		_, present := fields[field]
+		return pending || present || observed[field] != 0
+	}
+	motionCap := n.Role == "stationary" && supported("accelerometer", "MOT")
+	sensors := map[string]string{"soil": "soil_moisture", "rain": "surface_wetness"}
+	expected := map[string]bool{}
+	for key, cap := range sensors {
+		if supported(cap, key+"_raw") && a.profiles.At(n.ID, key, t) != nil {
+			expected[key] = true
 		}
 	}
 	s.expectsMotion = s.expectsMotion || motionCap
-	s.expectsEnv = s.expectsEnv || expected > 0
+	s.expectsEnv = s.expectsEnv || len(expected) > 0
 	active, cut, e := maintenanceAt(ctx, tx, n.ID, t)
 	if e != nil {
 		return nil, e
@@ -78,10 +105,6 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 		return object{"eligible": false, "contributing": false, "maintenance": active, "movement": m}, nil
 	}
 	n.since = max(n.since, cut)
-	latest := map[string]object{}
-	if e = a.latestReadings(ctx, tx, station, latest, t); e != nil {
-		return nil, e
-	}
 	m := object{"state": "unsupported"}
 	if motionCap {
 		m, e = a.movement(ctx, tx, id, n, t, latest)
@@ -95,30 +118,31 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 		m["state"] = "portable"
 	}
 	var env object
-	if expected > 0 {
+	if len(expected) > 0 {
 		env, e = a.environment(ctx, tx, n, latest["ENV"])
 		if e != nil {
 			return nil, e
 		}
-		for key, cap := range channels {
-			if !supported(cap) {
+		for key := range sensors {
+			if !expected[key] {
 				delete(env, key)
 			}
 		}
 	}
 	stationary := motionCap && m["state"] != "portable"
-	eligible := stationary || expected > 0
+	eligible := stationary || len(expected) > 0
 	result := object{"movement": m, "environment": env, "eligible": eligible, "connectivity": station["state"], "contributing": false}
 	if !eligible {
 		return result, nil
 	}
 	s.Eligible++
-	var last int64
-	if e = tx.QueryRowContext(ctx, `SELECT coalesce(max(at),0) FROM last_valid WHERE node=? AND at BETWEEN ? AND ? AND
- ((? AND field IN ('roll_deg','pitch_deg','peak_g','rms_g')) OR (? AND field IN ('rain_raw','soil_raw')))`, n.ID, n.since, t, stationary, expected > 0).Scan(&last); e != nil {
-		return nil, e
+	for key, at := range observed {
+		eligibleField := stationary && channels[key] == "MOT" ||
+			key == "rain_raw" && expected["rain"] || key == "soil_raw" && expected["soil"]
+		if eligibleField && at >= n.since && at <= t {
+			s.LastValid = max(s.LastValid, at)
+		}
 	}
-	s.LastValid = max(s.LastValid, last)
 	if station["state"] == "Disconnected" {
 		s.Disconnected++
 		return result, nil
@@ -143,7 +167,7 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 	}
 	s.hasEnv = s.hasEnv || available > 0
 	result["contributing"] = hasMotion || available > 0
-	if available < expected {
+	if available < len(expected) {
 		s.partial = true
 	}
 	return result, nil

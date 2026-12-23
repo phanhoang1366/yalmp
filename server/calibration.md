@@ -1,6 +1,6 @@
 # Soil and rain calibration
 
-Calibration is opt-in and runs when the server reads gateway ENV observations. No database conversion, firmware change or publisher update is needed. The authoritative values are 12-bit ADC counts. Keep backups of both the database and the profiles used for each experiment.
+Calibration is opt-in and runs when the server reads ENV observations containing soil_raw or rain_raw from any publisher. No database conversion, firmware change or publisher update is needed. The authoritative values are 12-bit ADC counts. Keep backups of both the database and the profiles used for each experiment.
 
 ## Enable on Ubuntu
 
@@ -26,7 +26,7 @@ sudo systemctl status slopewatch
 sudo journalctl -u slopewatch -n 30
 ```
 
-Open Node details and expand **Calibration**. Check the version, provisional flag, reference and effective date. Compare the latest raw ADC with the derived value. Unreadable or invalid configuration stops startup. To roll back, restore the previous file or remove SW_CALIBRATION and restart. Without a profile the dashboard shows raw counts. The iPhone pressure path is unchanged.
+Open Node details and expand **Calibration**. Check the version, provisional flag, reference and effective date. Compare the latest raw ADC with the derived value. Unreadable or invalid configuration stops startup. To roll back, restore the previous file or remove SW_CALIBRATION and restart. Without a profile the dashboard shows raw counts. A DHT-only or pressure-only publisher has no calibratable ADC channels.
 
 ## Physical observations
 
@@ -61,7 +61,7 @@ The plate starts unknown. Two consecutive valid readings at or below 3000 establ
 
 The file is a JSON array. Each entry specifies an exact node, sensor (`soil` or `rain`), positive integer version, explicit RFC 3339 effective time with millisecond precision or coarser, reference name, provisional boolean, method and ADC endpoints. Use UTC with Z. This implementation supports decreasing responses with 0 ≤ wet_adc < dry_adc ≤ 4095. Rain requires ordered inclusive thresholds inside these endpoints, positive sample counts and positive max_gap_ms. Set the gap to suit the ENV cadence.
 
-Append entries in increasing version and time order for each node and sensor. The effective instant belongs to the new profile. A new rain version starts unknown. Gateway reconnects or server restarts alone leave the observation sequence intact. Profiles are selected by the gateway's original received_at, even for late outbox records. Measurements before the first applicable profile stay raw. The JSON file is the version history. Editing or removing an old entry changes retrospective results, so archive it alongside exported data and append new entries for replacements.
+Append entries in increasing version and time order for each node and sensor. The effective instant belongs to the new profile. A new rain version starts unknown. Gateway reconnects or server restarts alone leave the observation sequence intact. Profiles are selected by the original gateway received_at or direct measured_at, even for late records. Use separate node and sensor revisions for different ADC hardware. Send an analog measurement at its capture time. An ENV packet omitting that channel leaves its state unchanged, while a null records a failed sample. Measurements before the first applicable profile stay raw. The JSON file is the version history. Editing or removing an old entry changes retrospective results, so archive it alongside exported data and append new entries for replacements.
 
 ## Replay and query cost
 
@@ -73,7 +73,7 @@ No mutable per-client state or derived row archive is needed. The common case re
 
 ## API and CSV
 
-- `GET /api/v1/nodes` keeps raw values under `latest.ENV.data`. When configured, `latest.ENV.derived` adds `soil_relative_percent` and/or `rain_state`. Each contains value, profile and out_of_range. A null value means unavailable or unconfirmed. Use the original raw field and field_stale flag to distinguish invalid, stale and pending states.
+- `GET /api/v1/nodes` keeps the latest packet under `latest.ENV.data`. Use `latest.ENV.fields` for channels reported separately. When configured, `latest.ENV.derived` adds `soil_relative_percent` and/or `rain_state`. Each contains value, profile and out_of_range. A null value means unavailable or unconfirmed. Use the original raw field and field_stale flag to distinguish invalid, stale and pending states.
 - `GET /api/v1/history` accepts either derived field with the usual node, from, to and width. Soil extrema use percent. Rain uses 0 for Dry, 1 for Wet and null for gaps or unknown. The steps array retains timestamped run endpoints and transitions, including wet pulses inside a dry bucket. A bucket crossing a version boundary is split. Its profile_version identifies the calibration. A true out_of_range means at least one valid ADC count exceeded the references.
 - `GET /api/v1/export.csv` with a derived field exports the selected channel's raw ADC counts, derived percent or Wet/Dry state, profile_version, provisional, out_of_range and repeated. Existing raw soil_raw and rain_raw exports keep their original columns first and append the calibration columns when configured. Blank results never imply zero or Dry. Repeats and suspect records retain their original raw values. The original UTC source and server receipt clocks remain separate.
 

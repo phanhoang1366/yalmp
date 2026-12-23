@@ -24,12 +24,63 @@ type sample struct {
 }
 
 var invalid = errors.New("malformed")
+var missingSource = errors.New("missing source")
+var invalidSource = errors.New("invalid or contradictory source")
 var unsupported = errors.New("unsupported")
 var mismatch = errors.New("topic mismatch")
 var nodeID = regexp.MustCompile("^[A-Za-z0-9_.-]{1,64}$")
 var routes = map[string]string{"MOT": "telemetry/motion", "ENV": "telemetry/environment", "POS": "telemetry/position", "HB": "diagnostics", "HEALTH": "diagnostics"}
 var motion = []string{"rms_g", "peak_g", "roll_deg", "pitch_deg"}
-var environment = []string{"temperature_c", "humidity_percent", "rain_raw", "soil_raw"}
+var sourceID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+// The mask describes the four SSP channels, independent of publisher identity.
+var envChannels = []struct {
+	key, health string
+	bit         uint64
+	min, max    float64
+}{
+	{"temperature_c", "temperature", 1, -40, 80},
+	{"humidity_percent", "humidity", 2, 0, 100},
+	{"rain_raw", "rain", 4, 0, 4095},
+	{"soil_raw", "soil", 8, 0, 4095},
+	{"pressure_hpa", "pressure", 0, math.SmallestNonzeroFloat64, math.MaxFloat64},
+	{"light_lux", "ambient_light", 0, 0, math.MaxFloat64},
+}
+
+func validEnvironment(d object, ssp bool) bool {
+	mask, hasMask := uintField(d["valid_mask"], 8)
+	if (ssp || has(d, "valid_mask")) && !hasMask {
+		return false
+	}
+	observed := false
+	for _, c := range envChannels {
+		v, present := d[c.key]
+		if c.bit != 0 && hasMask {
+			if ssp && !present || (mask&c.bit != 0) != (v != nil) {
+				return false
+			}
+		}
+		if age, ok := d[c.key+"_age_s"]; ok && (!present || !number(age, 0, math.MaxInt32)) {
+			return false
+		}
+		if !present {
+			continue
+		}
+		observed = true
+		if v == nil { // Explicit failed measurement.
+			continue
+		}
+		if !number(v, c.min, c.max) {
+			return false
+		}
+		if c.key == "rain_raw" || c.key == "soil_raw" {
+			if _, ok := uintField(v, 12); !ok {
+				return false
+			}
+		}
+	}
+	return observed
+}
 
 func str(v any) string            { s, _ := v.(string); return s }
 func boolean(v any) bool          { _, ok := v.(bool); return ok }
@@ -83,10 +134,16 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 	if has(m, "gateway_session_id") && s.gateway == "" || has(m, "site_id") && s.site == "" {
 		return s, invalid
 	}
-	if s.gateway != "" {
-		s.source = "gateway"
-	} else {
-		s.source = "ios"
+	if !has(m, "source") {
+		return s, missingSource
+	}
+	s.source = str(m["source"])
+	if !sourceID.MatchString(s.source) || (s.gateway != "" || m["gateway"] == "landslided") && s.source != "gateway" {
+		return s, invalidSource
+	}
+	s.mode = str(m["deployment_mode"])
+	if has(m, "deployment_mode") && s.mode != "portable" && s.mode != "stationary" {
+		return s, invalid
 	}
 	if suffix == "meta" || suffix == "status" {
 		if has(m, "message_type") {
@@ -97,11 +154,8 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 			if !boolean(m["online"]) || str(m["reason"]) == "" {
 				return s, invalid
 			}
-			if s.gateway == "" {
-				s.source = ""
-			}
 		} else {
-			if s.gateway == "" && m["source"] != "ios" || s.gateway != "" && m["gateway"] != "landslided" {
+			if has(m, "gateway") && str(m["gateway"]) == "" {
 				return s, invalid
 			}
 			if has(m, "capabilities") {
@@ -117,6 +171,7 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 			}
 		}
 		s.data = encode(m)
+		s.hash = sha256.Sum256([]byte(s.data))
 		return s, nil
 	}
 	s.kind = str(m["message_type"])
@@ -147,11 +202,8 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 		if gw {
 			bits, tickKey = 32, "mcu_uptime_ms"
 			s.basis = "received_at"
-		} else {
-			s.mode = str(m["deployment_mode"])
-			if s.mode != "portable" && s.mode != "stationary" {
-				return s, invalid
-			}
+		} else if s.mode == "" {
+			return s, invalid
 		}
 		seq, ok := uintField(m["sequence"], bits)
 		tick, good := uintField(m[tickKey], bits)
@@ -168,8 +220,13 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 				return s, invalid
 			}
 			s.key = encode([]string{s.record})
+			// A durable SSP record has exactly one permissible source. Exclude
+			// that constant from its digest so a migrated retry matches a
+			// pre-revision commit with the same record_id and contents.
+			delete(m, "source")
 		}
 	}
+	s.hash = sha256.Sum256([]byte(encode(m)))
 	s.stamp = str(m[s.basis])
 	at, ok := timestamp(s.stamp)
 	if !ok {
@@ -180,7 +237,6 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 		s.suspect = true
 		s.at = seen
 	}
-	s.hash = sha256.Sum256([]byte(encode(m)))
 	switch s.kind {
 	case "MOT":
 		if !validMotion(d, gw) {
@@ -190,29 +246,7 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 			d["quality"] = m["quality"]
 		}
 	case "ENV":
-		if gw {
-			mask, ok := uintField(d["valid_mask"], 8)
-			if !ok {
-				return s, invalid
-			}
-			for i, k := range environment {
-				v := d[k]
-				if mask&(1<<i) == 0 {
-					if !has(d, k) || v != nil {
-						return s, invalid
-					}
-					continue
-				}
-				if !number(v, []float64{-40, 0, 0, 0}[i], []float64{80, 100, 4095, 4095}[i]) {
-					return s, invalid
-				}
-				if i >= 2 {
-					if _, ok := uintField(v, 12); !ok {
-						return s, invalid
-					}
-				}
-			}
-		} else if !number(d["pressure_hpa"], 0, math.MaxFloat64) {
+		if !validEnvironment(d, gw) {
 			return s, invalid
 		}
 	case "POS":

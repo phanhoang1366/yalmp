@@ -277,7 +277,9 @@ export class HistoryChart {
       .map((id) => {
         const latest = this.stations.find((s) => s.node === id)?.latest;
         return (
-          (field === "rain_state" || field === "soil_relative_percent"
+          (field === "rain_state" ||
+          field === "soil_relative_percent" ||
+          field in (latest?.ENV?.fields ?? {})
             ? latest?.ENV
             : field === "motion" || field === "inclination_deg"
               ? latest?.MOT
@@ -401,7 +403,8 @@ export class HistoryChart {
       : this.lines[0].values;
     const compared = this.comparing;
     const origin = (line: Line) =>
-      this.stations.find((s) => s.node === line.node)?.source === "gateway"
+      this.stations.find((s) => s.node === line.node)?.latest.MOT?.basis ===
+      "received_at"
         ? "gateway receipt"
         : "sample time";
     const color = (line: Line) =>

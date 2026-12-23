@@ -4,7 +4,7 @@ Maintenance marks intentional downtime for one known node. It works with either 
 
 ## Upgrade and local controls
 
-Back up the SQLite database as described in the [deployment guide](README.md) before opening it with the new binary. The service and CLI both apply migration 003 on open. Older binaries require a matching backup. Use the same binary for CLI and service. No additional process or site file is needed for maintenance.
+Back up the SQLite database as described in the [deployment guide](README.md) before opening it with the new binary. The service and CLI both apply migrations through 004 on open. Older binaries require a matching backup. Use the same binary for CLI and service. No additional process or site file is needed for maintenance.
 
 For the example systemd installation, run the following on the server with the service running and its WAL already open. Adapt SW_DB for a different installation. For a local test database use the same commands without sudo.
 
@@ -26,7 +26,7 @@ The server keeps a SQLite row per interval with start, optional scheduled expiry
 
 The inventory displays the deadline or manual end condition, with actual connectivity underneath. Node details shows the reason and local deadline. Authorized users can start or end maintenance there. Readers see active intervals without write controls. The dashboard refreshes on its ordinary polling schedule and after a change.
 
-The site view summarizes each explicitly configured site. Eligible nodes are those outside maintenance with stationary motion support or an applicable environmental profile. Configured and runtime portable modes exclude stationary movement. Unknown capabilities on a configured stationary node allow it to appear as waiting for data. Reporting counts use the existing latest diagnostic and disconnect rules. A reported disconnect excludes live contributions even while a final measurement is still fresh. Recent observations with incomplete diagnostics can still be shown with degraded availability. The broker banner applies independently to the whole dashboard.
+The site view summarizes each explicitly configured site. Eligible nodes are those outside maintenance with stationary motion support or a declared or observed soil or plate channel with an applicable profile. Configured and runtime portable modes exclude stationary movement. A configured member awaiting discovery can appear as waiting for data. After discovery, missing capabilities require observation of the relevant stream or channel. A temperature-only node can enter maintenance without becoming eligible for motion, soil or rain assessment. Reporting counts use the existing latest diagnostic and disconnect rules. A reported disconnect excludes live contributions even while a final measurement is still fresh. Recent observations with incomplete diagnostics can still be shown with degraded availability. The broker banner applies independently to the whole dashboard.
 
 | Assessment | Interpretation |
 |---|---|

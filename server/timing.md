@@ -10,7 +10,7 @@ HEALTH independently reports whether the last valid **sensor sample** was over f
 
 ## Server policy
 
-[Freshness](freshness.go) uses observation time. A reading exactly on its limit is within age. Future readings are never current. Repeats and replay preserve the original time. Invalid fields remain null. The last valid time stays available separately. A newer diagnostic from another session makes the previous session stale. A same-session diagnostic at or after the observation can report serial loss, aggregate sensor staleness or individual gateway channel faults. A new sample can supersede an older fault. Node state separately reflects offline status or recent diagnostics. Broker and HTTP outages have separate warnings.
+[Freshness](freshness.go) uses observation time. A reading exactly on its limit is within age. Future readings are never current. Repeats and replay preserve the original time. Invalid fields remain null. The last valid time stays available separately. A newer diagnostic from another session makes the previous session stale. A same-session diagnostic at or after the observation can report serial loss, aggregate sensor staleness or individual channel faults. A new sample can supersede an older fault. Node state separately reflects offline status or recent diagnostics. Broker and HTTP outages have separate warnings.
 
 | Reading | Default limit | With an operator-specified interval |
 |---|---:|---|
@@ -20,7 +20,7 @@ HEALTH independently reports whether the last valid **sensor sample** was over f
 | HEALTH | 20 s | Greater of 20 s and two publication intervals |
 | POS, unknown mode | 30 s | Continuous 10 s, periodic twice the interval plus 30 s |
 
-Neither current publisher advertises its schedule in MQTT v1. Background permission, deployment mode and location capability cannot establish position cadence. Set SW_INTERVALS as JSON keyed by exact node ID, for example in the service environment file.
+MQTT v1 does not require publishers to advertise their schedule. Background permission, deployment mode and location capability cannot establish position cadence. Set SW_INTERVALS as JSON keyed by exact node ID, for example in the service environment file.
 
 ```sh
 SW_INTERVALS='{"example-station":{"env_s":5,"health_s":10,"position_s":300},"example-mobile":{"position_s":0}}'
