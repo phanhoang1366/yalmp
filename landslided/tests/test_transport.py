@@ -64,6 +64,8 @@ class TransportTests(unittest.TestCase):
             will_topic, will_body = client.will_set.call_args.args
             self.assertTrue(will_topic.endswith("/status"))
             self.assertFalse(json.loads(will_body)["online"])
+            self.assertEqual(json.loads(will_body)["source"], "gateway")
+            self.assertNotIn("message_type", json.loads(will_body))
             self.assertTrue(client.will_set.call_args.kwargs["retain"])
             self.assertFalse(publisher.publish("telemetry/motion", {}))
             client.on_connect(client, None, None, Mock(is_failure=False), None)
@@ -79,6 +81,7 @@ class TransportTests(unittest.TestCase):
             publisher.announce()
             self.assertEqual([call.args[0].split("/")[-1] for call in client.publish.call_args_list], ["meta", "status"])
             self.assertTrue(json.loads(client.publish.call_args.args[1])["online"])
+            self.assertEqual(json.loads(client.publish.call_args.args[1])["source"], "gateway")
             client.on_disconnect(client, None, None, Mock(is_failure=False), None)
             self.assertFalse(publisher.connected)
             client.on_connect(client, None, None, Mock(is_failure=False), None)
@@ -87,6 +90,7 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(client.publish.call_args_list[2], first_meta)
             publisher.close()
             self.assertFalse(json.loads(client.publish.call_args.args[1])["online"])
+            self.assertEqual(json.loads(client.publish.call_args.args[1])["source"], "gateway")
             client.loop_stop.assert_called_once()
 
     def test_serial_loopback_and_reconnect(self):

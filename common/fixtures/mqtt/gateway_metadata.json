@@ -1,4 +1,5 @@
 {
+  "source": "gateway",
   "capabilities": {
     "accelerometer": true,
     "air_temperature": true,

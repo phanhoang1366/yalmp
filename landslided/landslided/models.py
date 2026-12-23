@@ -66,10 +66,13 @@ class Heartbeat(Message):
         return {**Message.payload(self), "uart_tx_error": bool(self.flags & 0x01)}
 
 
+def identity(node_id: str) -> dict:
+    return {"schema_version": 1, "node_id": node_id, "source": "gateway"}
+
+
 def envelope(message: Message, node_id: str, session_id: str, received_at: str) -> dict:
     return {
-        "schema_version": 1,
-        "node_id": node_id,
+        **identity(node_id),
         "message_type": message.kind,
         "sequence": message.sequence,
         "mcu_uptime_ms": message.mcu_uptime_ms,

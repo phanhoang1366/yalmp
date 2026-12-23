@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "node_id": "bench-a",
+  "source": "esp32",
+  "capabilities": {
+    "air_temperature": true,
+    "relative_humidity": true,
+    "accelerometer": false
+  }
+}

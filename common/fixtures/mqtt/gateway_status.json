@@ -1,4 +1,5 @@
 {
+  "source": "gateway",
   "gateway_session_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "node_id": "duo-s-01",
   "online": true,

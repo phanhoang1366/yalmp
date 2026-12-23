@@ -1,0 +1,14 @@
+[
+  {"name":"empty","data":{}},
+  {"name":"unrecognized only","data":{"aux":1}},
+  {"name":"bad ADC alongside pressure","data":{"rain_raw":123.5,"pressure_hpa":1001}},
+  {"name":"bad humidity","data":{"humidity_percent":101}},
+  {"name":"bad temperature","data":{"temperature_c":-41}},
+  {"name":"mask conflict","data":{"valid_mask":1,"temperature_c":null}},
+  {"name":"string","data":{"temperature_c":"26"}},
+  {"name":"boolean","data":{"soil_raw":false}},
+  {"name":"overflow","data":{"soil_raw":4096}},
+  {"name":"bad pressure","data":{"pressure_hpa":0}},
+  {"name":"bad light","data":{"light_lux":-1}},
+  {"name":"bad age","data":{"light_lux":42,"light_lux_age_s":-1}}
+]

@@ -117,7 +117,7 @@ os._exit(19)
                     outbox.close()
 
     def test_worker_flush_restart_and_ack(self):
-        payload = {"message_type": "ENV", "received_at": "original", "mcu_uptime_ms": 321, "data": {}}
+        payload = {"source": "gateway", "message_type": "ENV", "received_at": "original", "mcu_uptime_ms": 321, "data": {}}
         publisher = Mock(connected=False, connections=0)
         worker = DeliveryWorker(self.config, DeliveryConfig(), publisher)
         worker.start()
@@ -154,7 +154,7 @@ os._exit(19)
     def test_bounded_ingestion_and_write_failure(self):
         config = replace(self.config, path=str(self.folder), queue_capacity=1)
         worker = DeliveryWorker(config, DeliveryConfig(), Mock(connected=False, connections=0))
-        payload = {"message_type": "ENV", "data": {}}
+        payload = {"source": "gateway", "message_type": "ENV", "data": {}}
         self.assertTrue(worker.enqueue("full/topic", payload, 100, False))
         self.assertFalse(worker.enqueue("full/topic", payload, 100, False))
         worker.start()

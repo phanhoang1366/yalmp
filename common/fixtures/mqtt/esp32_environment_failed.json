@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "node_id": "bench-a",
+  "source": "esp32",
+  "message_type": "ENV",
+  "deployment_mode": "stationary",
+  "session_id": "session-bench-a",
+  "sequence": 2,
+  "source_uptime_ms": 133000,
+  "measured_at": "2026-12-19T12:34:56.000Z",
+  "data": {
+    "temperature_c": null,
+    "humidity_percent": null
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "node_id": "missing-source",
+  "message_type": "ENV",
+  "deployment_mode": "stationary",
+  "session_id": "session-unlabelled",
+  "sequence": 1,
+  "source_uptime_ms": 128000,
+  "measured_at": "2026-12-19T12:34:51.000Z",
+  "data": {
+    "pressure_hpa": 998
+  }
+}

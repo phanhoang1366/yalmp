@@ -122,14 +122,13 @@ enum TelemetryJSON {
     }
 
     static func identity(_ settings: MQTTSettings) -> [String: Any] {
-        var result: [String: Any] = ["schema_version": 1, "node_id": settings.nodeID]
+        var result: [String: Any] = ["schema_version": 1, "node_id": settings.nodeID, "source": "ios"]
         if !settings.siteID.isEmpty { result["site_id"] = settings.siteID }
         return result
     }
 
     static func metadata(_ settings: MQTTSettings, capabilities: [String: Bool]) throws -> String {
         var payload = identity(settings)
-        payload["source"] = "ios"
         payload["capabilities"] = capabilities
         return try encode(payload)
     }

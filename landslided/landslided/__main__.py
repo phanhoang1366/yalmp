@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from .config import Config, load_config
 from .health import Health, SequenceTracker
-from .models import Heartbeat, envelope
+from .models import Heartbeat, envelope, identity
 from .mqtt_client import MqttPublisher
 from .serial_rx import SerialReceiver
 
@@ -51,6 +51,10 @@ def publish_diagnostics(publisher: MqttPublisher, serial: SerialReceiver, tracke
 
 
 def run(config: Config, stop: Event) -> None:
+    if config.storage.enabled:
+        from .outbox_upgrade import require_current_outbox
+
+        require_current_outbox(config.storage)
     node = config.gateway.node_id
     gateway_session_id = uuid4().hex
     serial = SerialReceiver(config.serial)
@@ -113,7 +117,7 @@ def run(config: Config, stop: Event) -> None:
                 next_report = now + config.health.diagnostics_interval_s
             elif now >= next_report:
                 diagnostics = {
-                    "schema_version": 1, "node_id": node, "session_id": tracker.session_id,
+                    **identity(node), "session_id": tracker.session_id,
                     "gateway_session_id": gateway_session_id,
                     "message_type": "HEALTH", "reported_at": received_at,
                 }
@@ -132,11 +136,25 @@ def run(config: Config, stop: Event) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("config.toml"))
-    parser.add_argument("--check-config", action="store_true", help="validate configuration and exit")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--check-config", action="store_true", help="validate configuration and exit")
+    actions.add_argument("--check-outbox", action="store_true", help="inspect the offline outbox read-only and exit")
+    actions.add_argument("--migrate-outbox", action="store_true", help="upgrade the offline outbox atomically and exit")
     args = parser.parse_args()
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(message)s", level=logging.INFO)
     try:
         config = load_config(args.config)
+        if args.check_outbox or args.migrate_outbox:
+            from .outbox_upgrade import audit_outbox
+            from .storage import MIB
+
+            audit = audit_outbox(config.storage, config.gateway.node_id, migrate=args.migrate_outbox)
+            LOG.info("Outbox %s rows=%d %s=%d final_bytes=%d past_retention=%d",
+                     config.storage.path, audit.records, "migrated" if args.migrate_outbox else "needs_source",
+                     audit.legacy, audit.final_bytes, audit.past_retention)
+            if audit.final_bytes > config.storage.max_pending_mb * MIB or audit.past_retention:
+                LOG.warning("Review capacity and age limits before startup to avoid eviction or expiry")
+            return 0
         config.mqtt.get_password()
         logging.getLogger().setLevel(config.gateway.log_level.upper())
         if args.check_config:

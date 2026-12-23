@@ -27,6 +27,8 @@ In **Settings → MQTT**, enable publication, enter the broker, select TCP or TL
 
 The app uses the TCP product of CocoaMQTT 2.4.2 over MQTT 3.1.1. CocoaMQTT's TCP product links MqttCocoaAsyncSocket. Its package also declares Starscream for a separate WebSocket product. The app links the TCP product only.
 
+Every MQTT v1 JSON payload uses `source: "ios"` including metadata, HEALTH, status and the registered offline will. Install the new build and reconnect during the [coordinated cutover](../common/mqtt-v1-cutover.md). The app has no persistent telemetry outbox.
+
 One MOT record is created for each finalized window while publication is enabled. An interrupted window may finalize early with `valid: false`, null measurements and a quality reason. No windows are manufactured for suspended time. The app publishes pressure every five seconds when it has a fresh reading, position on newly accepted fixes when allowed, and health every ten seconds during acquisition while connected. These are the default intervals. The telemetry contract and fixture commands are in [the shared MQTT notes](../common/README.md).
 
 The app queues up to 128 records in RAM by default and expires records older than 60 seconds, measured against monotonic time. Retries preserve the original message, timestamp and sequence. QoS 1 acknowledgements and QoS 0 sends are counted independently. A successful QoS 0 send indicates submission to the socket. Health, retained status and retained metadata reflect current state when the broker reconnects. In foreground-only mode, backgrounding ends acquisition and clears the MQTT queue. Returning to the foreground reconnects MQTT if requested. Start acquisition again to open a new sensor session.

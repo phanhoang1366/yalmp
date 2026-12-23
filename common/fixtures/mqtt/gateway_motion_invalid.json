@@ -1,4 +1,5 @@
 {
+  "source": "gateway",
   "data": {
     "flags": 16,
     "i2c_fault": true,

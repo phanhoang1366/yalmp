@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "node_id": "handset-a",
+  "source": "android",
+  "capabilities": {
+    "accelerometer": true,
+    "pressure": false,
+    "ambient_light": true
+  }
+}

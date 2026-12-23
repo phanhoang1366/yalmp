@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "node_id": "bench-c",
+  "source": "weather.v2",
+  "message_type": "ENV",
+  "deployment_mode": "stationary",
+  "session_id": "session-bench-c",
+  "sequence": 1,
+  "source_uptime_ms": 128000,
+  "measured_at": "2026-12-19T12:34:51.000Z",
+  "data": {
+    "humidity_percent": 0,
+    "pressure_hpa": 984.5,
+    "aux": 123
+  }
+}

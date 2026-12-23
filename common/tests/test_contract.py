@@ -6,20 +6,21 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / directory) for directory in ("common", "landslided", "landslided/vendor")]
 
-from landslided.__main__ import publish_diagnostics
-from landslided.config import DeliveryConfig, HealthConfig, MqttConfig, StorageConfig
+from landslided.__main__ import publish_diagnostics, run
+from landslided.config import Config, DeliveryConfig, GatewayConfig, HealthConfig, MqttConfig, SerialConfig, StorageConfig
 from landslided.delivery import DeliveryWorker
 from landslided.health import Health, SequenceTracker
 from landslided.models import Heartbeat, envelope
 from landslided.mqtt_client import MqttPublisher
 from landslided.protocol import StreamParser
-from mqtt_subscriber import FIXTURES, decode
+from mqtt_subscriber import FIXTURES, decode, subscribe
 
 
 def fixture(name):
@@ -30,6 +31,19 @@ VECTORS = fixture("../ssp_v1.json")
 
 
 class ContractTests(unittest.TestCase):
+    def test_source_is_mandatory_and_extensible(self):
+        missing = fixture("../mqtt_missing_source.json")
+        with self.assertRaisesRegex(ValueError, "missing source"):
+            decode(f"slopewatch/v1/nodes/{missing['node_id']}/telemetry/environment", json.dumps(missing))
+        for source in (None, "", False, 1, [], {}, " spaces", "a/b", "a" * 65):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "invalid source"):
+                decode("slopewatch/v1/nodes/x/status", json.dumps(dict(
+                    schema_version=1, node_id="x", source=source, online=False, reason="connection_lost")))
+        for name, source in (("gateway_motion", "gateway"), ("ios_health", "ios"),
+                             ("android_environment", "android"), ("esp32_environment", "esp32"),
+                             ("future_environment", "weather.v2")):
+            self.assertEqual(fixture(name + ".json")["source"], source)
+
     def test_invalid_motion_cannot_be_quiet_motion(self):
         for name in ("gateway_motion_invalid.json", "ios_motion_invalid.json"):
             packet = fixture(name)
@@ -38,6 +52,36 @@ class ContractTests(unittest.TestCase):
             packet["data"]["rms_g"] = 0
             with self.assertRaisesRegex(ValueError, "null measurements"):
                 decode(topic, json.dumps(packet))
+
+    @patch("landslided.__main__.SerialReceiver")
+    @patch("landslided.__main__.MqttPublisher")
+    def test_gateway_timer_health(self, create, receive):
+        serial = receive.return_value
+        serial.connected, serial.parser = True, StreamParser()
+        serial.disconnects = serial.open_failures = 0
+        serial.poll.return_value = []
+        client = create.return_value
+        client.connected = True
+        client.pending = client.dropped = 0
+        stop = Event()
+        client.publish.side_effect = lambda *_: stop.set()
+        run(Config(GatewayConfig(), SerialConfig(), MqttConfig(), HealthConfig()), stop)
+        suffix, packet = client.publish.call_args.args
+        self.assertEqual(suffix, "diagnostics")
+        self.assertEqual(packet["source"], "gateway")
+        self.assertEqual(packet["message_type"], "HEALTH")
+        self.assertNotIn("sequence", packet)
+        self.assertNotIn("data", packet)
+        self.assertEqual(decode(f"slopewatch/v1/nodes/{packet['node_id']}/{suffix}", json.dumps(packet)), packet)
+
+    @patch("paho.mqtt.client.Client")
+    def test_control_audit_subscribes_only_to_controls(self, create):
+        client = create.return_value
+        subscribe(Mock(host="localhost", port=None, tls=False, username=None, controls_only=True))
+        client.on_connect(client, None, None, Mock(is_failure=False), None)
+        self.assertEqual([call.args[0] for call in client.subscribe.call_args_list],
+                         ["slopewatch/v1/nodes/+/meta", "slopewatch/v1/nodes/+/status"])
+        client.publish.assert_not_called()
 
     def test_firmware_encoder(self):
         compiler = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")

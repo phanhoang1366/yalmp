@@ -1,4 +1,5 @@
 {
+  "source": "ios",
   "data": {
     "battery_pct": 74.0,
     "effective_sample_rate_hz": 99.875,

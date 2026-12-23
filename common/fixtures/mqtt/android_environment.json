@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "node_id": "handset-a",
+  "source": "android",
+  "message_type": "ENV",
+  "deployment_mode": "portable",
+  "session_id": "session-handset-a",
+  "sequence": 2,
+  "source_uptime_ms": 133000,
+  "measured_at": "2026-12-19T12:34:56.000Z",
+  "data": {
+    "light_lux": 250,
+    "light_lux_age_s": 0.5
+  }
+}

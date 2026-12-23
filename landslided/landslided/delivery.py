@@ -40,6 +40,8 @@ class DeliveryWorker:
         self._thread.start()
 
     def enqueue(self, topic: str, payload: dict, wall: float, trusted: bool) -> bool:
+        if payload.get("source") != "gateway":
+            raise ValueError("durable records require an explicit gateway source")
         record_id = uuid4().hex
         data = payload["data"]
         protected = payload["message_type"] == "MOT" and (data["impact"] or data["vibration_active"])

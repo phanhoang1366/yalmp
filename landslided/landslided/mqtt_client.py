@@ -6,6 +6,7 @@ from dataclasses import asdict
 from threading import Event
 
 from .config import CapabilitiesConfig, MqttConfig
+from .models import identity
 
 LOG = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ class MqttPublisher:
         self._mqtt = mqtt
         self._config = config
         self._base_topic = f"slopewatch/v1/nodes/{node_id}"
-        self._identity = {"schema_version": 1, "node_id": node_id, "gateway_session_id": gateway_session_id}
+        self._identity = {**identity(node_id), "gateway_session_id": gateway_session_id}
         self._metadata = {
             **self._identity, "gateway": "landslided", "protocol": "SSP", "protocol_version": 1,
             "capabilities": asdict(capabilities),

@@ -1,4 +1,5 @@
 {
+  "source": "ios",
   "data": {
     "application_state": "background",
     "background_location_enabled": true,

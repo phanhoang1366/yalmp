@@ -13,6 +13,10 @@ The launcher clears `LD_LIBRARY_PATH`, applies `A18/UART1_RX` through `duo-pinmu
 
 Subscribe to `slopewatch/v1/nodes/duo-s-01/#` with an MQTT client, adjusting the node ID to match your config. The gateway reports its MQTT presence on `status` and reports serial health and measurement freshness on `diagnostics`. Invalid measurements are JSON `null`, while raw validity flags and event counters remain available. `session_id` identifies the current MCU session as tracked by this gateway, and `gateway_session_id` identifies the current daemon run.
 
+## Required MQTT v1 source
+
+All telemetry, diagnostics, retained controls and Last Will messages include `source: "gateway"`. Before starting this release against an existing outbox, follow the [offline upgrade and coordinated rollout](../common/mqtt-v1-cutover.md). The launcher supports `LANDSLIDED_PINMUX= sh run.sh --check-outbox` and `LANDSLIDED_PINMUX= sh run.sh --migrate-outbox` with acquisition stopped. These commands use the configured database without opening UART or connecting to MQTT. A nonempty pre-revision database prevents startup until upgraded.
+
 ## Phase B storage and delivery
 
 The example enables the SQLite outbox. Verify that `storage.path` is on persistent, writable storage on the Duo S. Run one gateway per database and leave writes and checkpoints to the gateway's single SQLite connection. The startup log reports the SQLite library version and effective WAL and `synchronous=FULL` settings. Older configs without `[storage]` retain Phase A live publication. `storage.enabled = false` also selects live publication explicitly.
@@ -119,6 +123,7 @@ landslided/
 │   ├── protocol.py
 │   ├── serial_rx.py
 │   ├── mqtt_client.py
+│   ├── outbox_upgrade.py
 │   └── health.py
 ├── tests/
 └── tools/

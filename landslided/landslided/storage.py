@@ -12,6 +12,7 @@ from .config import StorageConfig
 
 LOG = logging.getLogger(__name__)
 MIB = 1024 * 1024
+OUTBOX_VERSION = 1  # All stored packets have an explicit gateway source.
 
 
 class StorageClock:
@@ -77,6 +78,11 @@ class Outbox:
             self.db.execute("CREATE INDEX IF NOT EXISTS outbox_priority ON outbox(protected, id)")
             self.db.execute("CREATE INDEX IF NOT EXISTS outbox_age ON outbox(clock_trusted, created_at)")
             self.count, self.size = self.db.execute("SELECT count(*), coalesce(sum(size), 0) FROM outbox").fetchone()
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0 and not self.count:
+                self.db.execute(f"PRAGMA user_version={OUTBOX_VERSION}")
+            elif version != OUTBOX_VERSION:
+                raise sqlite3.OperationalError("outbox needs offline inspection with --check-outbox")
         except BaseException:
             self.db.close()
             raise

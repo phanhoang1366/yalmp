@@ -63,6 +63,8 @@ final class TelemetryTests: XCTestCase {
     func testSharedGatewayMotionFields() throws {
         let gateway = try fixture("gateway_motion")
         let phone = try fixture("ios_motion")
+        XCTAssertEqual(gateway["source"] as? String, "gateway")
+        XCTAssertEqual(phone["source"] as? String, "ios")
         let gatewayData = try XCTUnwrap(gateway["data"] as? NSDictionary)
         let phoneData = try XCTUnwrap(phone["data"] as? NSDictionary)
         for key in ["rms_g", "peak_g", "roll_deg", "pitch_deg", "valid", "impact", "vibration_active",
@@ -72,6 +74,16 @@ final class TelemetryTests: XCTestCase {
         }
         XCTAssertNil(phone["mcu_uptime_ms"])
         XCTAssertNil(phone["received_at"])
+    }
+
+    func testStatusIdentityForConnectShutdownAndWill() throws {
+        for reason in ["connected", "shutdown", "connection_lost"] {
+            let body = try TelemetryJSON.status(MQTTSettings(), online: reason == "connected", reason: reason)
+            let status = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? NSDictionary)
+            XCTAssertEqual(status["source"] as? String, "ios")
+            XCTAssertNil(status["message_type"])
+            XCTAssertEqual(status["reason"] as? String, reason)
+        }
     }
 
     func testCapabilitiesAndHealthFixtures() throws {
