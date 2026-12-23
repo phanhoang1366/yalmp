@@ -1,22 +1,28 @@
 # Phase C.0 protocol audit
 
-The [MQTT contract](../common/mqtt-v1.md) describes current traffic. The ingestion choices below are recommendations for Phase C.1. No publisher changes are required to start collecting history.
+The [MQTT contract](../common/mqtt-v1.md) describes current traffic. This audit records the original Phase C.0 observations and subsequent protocol decisions.
+
+## Pre-release revision before the v1 freeze
+
+The deployed gateway omitted `source` in three paths, the measurement serializer (including HB), the timer HEALTH builder and the shared control identity (including the will). Swift declared it on metadata only. The earlier Go decoder guessed iOS for every direct measurement. The Android serializer already includes its family in the common envelope. ESP32 integration is specified by fixtures pending device verification.
+
+This revision requires explicit publisher identity throughout JSON v1. Retained status and metadata remain topic-routed. The gateway clock and sequence rules still follow the gateway envelope. The [cutover checklist](../common/mqtt-v1-cutover.md) covers existing durable records, acknowledgements, retained controls, wills and historical labels. The embedded SSP wire format is unchanged.
 
 ## Where existing descriptions can mislead
 
 | Evidence | Consequence |
 |---|---|
-| The [UART proposal](../uart_implement.md) shows MOT flags 1 and ENV mask 7 with nonzero soil. | Bit 4 by value is required for valid motion. Mask 7 excludes soil. The current [encoder](../Core/Src/ssp.c) zeroes invalid channels and the [gateway](../landslided/landslided/models.py) emits null. Use the [tested vectors](../common/fixtures/ssp_v1.json). Position currently comes only from iOS. |
+| The [UART proposal](../uart_implement.md) shows MOT flags 1 and ENV mask 7 with nonzero soil. | Bit 4 by value is required for valid motion. Mask 7 excludes soil. The current [encoder](../Core/Src/ssp.c) zeroes invalid channels and the [gateway](../landslided/landslided/models.py) emits null. Use the [tested vectors](../common/fixtures/ssp_v1.json). Direct publishers can report position with consent. |
 | The [gateway guide](../landslided/readme.md) still says Phase A. [Shipped configuration](../landslided/config.toml) enables persistent delivery. | Expect both live and durable envelopes. A deployment that omits storage can send MOT and ENV without record IDs. |
 | The [iOS guide](../iosnode/README.md) opens with foreground monitoring. | Foreground is the default. Background operation is optional and can be interrupted. Treat missing windows as unknown. |
-| Three diagnostic shapes share one suffix. | Dispatch by type and publisher fields. HB has a sequence and top-level health, gateway timer HEALTH has no sequence or data, and iOS HEALTH has sequenced data. |
+| Three diagnostic shapes share one suffix. | Dispatch by message type and envelope fields. HB has a sequence and top-level health, gateway timer HEALTH has no sequence or data, and direct HEALTH has sequenced data. |
 | ENV channels and MOT validity differ by publisher. | Preserve sparse pressure-only ENV, per-channel nulls on the gateway, valid phone acceleration without angles, and invalid windows with a remembered vibration state. Never fill missing values with zero. |
 
 ## Node discovery and freshness
 
 Discover a provisional node from any validated topic and matching payload. Key by exact node ID across the broker. Site is optional context and absent from the topic. Assign unique node IDs and distinct MQTT client IDs before deployment. Quarantine conflicting identities rather than silently merging stations. Enforce broker authorization separately from topic validation.
 
-Upsert metadata and status independently. The phone's status can lack both source and session. Retained controls may arrive late or be old, and live delivery of an update can have the retain flag clear. Neither control carries an observation timestamp. Record when each was seen. Keep broker online state, diagnostic freshness and latest valid time per channel separately. An offline will or shutdown leaves history intact. An online announcement alone says nothing about sensor freshness.
+Upsert metadata and status independently. All JSON controls require source. A phone status can omit the session. Retained controls may arrive late or be old, and live delivery of an update can have the retain flag clear. Neither control carries an observation timestamp. Record when each was seen. Keep broker online state, diagnostic freshness and latest valid time per channel separately. An offline will or shutdown leaves history intact. An online announcement alone says nothing about sensor freshness.
 
 Gateway capabilities describe configured paths. Phone capabilities reflect runtime availability and the first announcement can have an empty map. Accept subsequent updates. Missing keys are unknown. A supported sensor can be disabled, stale, unauthorized or failing. Location capability conveys no permission to publish coordinates.
 
