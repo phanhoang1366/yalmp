@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 set(IDF_TARGET esp32s3)
-set(PROJECT_VER "0.7.0")
+set(PROJECT_VER "0.7.1")
 if(DEFINED ENV{GITHUB_SHA})
     string(SUBSTRING "$ENV{GITHUB_SHA}" 0 10 REVISION)
     set(PROJECT_VER "${PROJECT_VER}-${REVISION}")

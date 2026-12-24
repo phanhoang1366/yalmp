@@ -9,9 +9,10 @@ bool configured;
 static int64_t now = 128000;
 static int writes;
 static bool broken;
+static sample_t snapshot;
 
 int64_t uptime_ms(void) { return now; }
-sample_t latest_sample(void) { return (sample_t){0}; }
+sample_t latest_sample(void) { return snapshot; }
 cJSON *network_status(void) { return cJSON_CreateObject(); }
 cJSON *device_info(void) { return cJSON_CreateObject(); }
 bool persist(const settings_t *s) {
@@ -76,6 +77,45 @@ static void configuration(void) {
     assert(!stored.mqtt_password[0]);
 }
 
+static void adc_diagnostics(void) {
+    active = defaults();
+    int rain[] = {4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095, 4095};
+    int soil[] = {2476, 2469, 2458, 2473, 2461, 2468, 2470, 2460, 2474};
+    summarize_adc(&snapshot.rain, rain);
+    summarize_adc(&snapshot.soil, soil);
+    snapshot.tick_ms = now;
+    snapshot.soil.mv = -1; // Raw diagnostics also work without voltage calibration.
+    bool restart;
+    cJSON *reply = request("{\"v\":1,\"id\":1,\"op\":\"status\"}", true, &restart);
+    cJSON *data = cJSON_GetObjectItem(reply, "data");
+    cJSON *stats = cJSON_GetObjectItem(data, "soil_adc");
+    assert(cJSON_GetArraySize(stats) == 4);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(stats, "min")) == 2458);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(stats, "median")) == 2469);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(stats, "max")) == 2476);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(stats, "spread")) == 18);
+    assert(!cJSON_HasObjectItem(data, "soil_mv"));
+    stats = cJSON_GetObjectItem(data, "rain_adc");
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(stats, "median")) == 4095);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(stats, "spread")) == 0);
+    cJSON_Delete(reply);
+
+    cJSON *env = channels(&active, &snapshot);
+    assert(cJSON_GetArraySize(env) == 4);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(env, "soil_raw")) == 2469);
+    cJSON_Delete(env);
+    cJSON *health = diagnostics(&snapshot);
+    assert(!cJSON_HasObjectItem(health, "rain_adc") && !cJSON_HasObjectItem(health, "soil_adc"));
+    cJSON_Delete(health);
+
+    snapshot.soil.valid = false;
+    reply = request("{\"v\":1,\"id\":2,\"op\":\"sensor_read\"}", false, &restart);
+    data = cJSON_GetObjectItem(reply, "data");
+    assert(!cJSON_HasObjectItem(data, "soil_adc") && cJSON_HasObjectItem(data, "rain_adc"));
+    assert(cJSON_IsNull(cJSON_GetObjectItem(cJSON_GetObjectItem(data, "values"), "soil_raw")));
+    cJSON_Delete(reply);
+}
+
 static void output(cJSON *j) {
     char *line = cJSON_PrintUnformatted(j);
     puts(line);
@@ -84,6 +124,7 @@ static void output(cJSON *j) {
 }
 
 int main(void) {
+    adc_diagnostics();
     configuration();
     frame_t frame = {0};
     for (int i = 0; i <= FRAME_MAX; i++)

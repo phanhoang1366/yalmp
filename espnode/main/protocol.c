@@ -46,10 +46,25 @@ static bool matches(const cJSON *o, const char *key, const char *text) {
     return s && !strcmp(s, text);
 }
 
+// Batch statistics belong to the USB snapshot only. diagnostics() also feeds MQTT HEALTH.
+static void adc_stats(cJSON *reply, const char *key, const analog_t *a) {
+    if (!a->valid)
+        return;
+    cJSON *stats = cJSON_AddObjectToObject(reply, key);
+    cJSON_AddNumberToObject(stats, "min", a->min);
+    cJSON_AddNumberToObject(stats, "median", a->raw);
+    cJSON_AddNumberToObject(stats, "max", a->max);
+    cJSON_AddNumberToObject(stats, "spread", a->max - a->min);
+}
+
 static cJSON *sensors(void) {
     sample_t s = latest_sample();
     cJSON *j = diagnostics(&s);
     cJSON_AddItemToObject(j, "values", channels(&active, &s));
+    if (active.rain)
+        adc_stats(j, "rain_adc", &s.rain);
+    if (active.soil)
+        adc_stats(j, "soil_adc", &s.soil);
     if (s.rain.valid && s.rain.mv >= 0)
         cJSON_AddNumberToObject(j, "rain_mv", s.rain.mv);
     if (s.soil.valid && s.soil.mv >= 0)

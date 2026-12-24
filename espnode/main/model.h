@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #define QUEUE_MAX 64
+#define ADC_BATCH_SIZE 9
 #define FRAME_MAX 2048
 #define CONFIG_VERSION 1
 #define DEFAULT_PREFIX "slopewatch/v1/nodes"
@@ -18,8 +19,9 @@ typedef struct {
 } settings_t;
 
 typedef struct {
-    int raw, mv;
+    uint16_t raw, min, max;
     bool valid;
+    int mv;
     unsigned errors;
 } analog_t;
 
@@ -45,6 +47,7 @@ typedef struct {
 
 typedef enum { DHT_OK, DHT_TIMING, DHT_CHECKSUM, DHT_INVALID } dht_result_t;
 dht_result_t decode_dht(const uint16_t *high, size_t n, sample_t *sample);
+void summarize_adc(analog_t *a, int samples[ADC_BATCH_SIZE]);
 int frame_push(frame_t *frame, char c);
 void offer(backlog_t *queue, const sample_t *sample, unsigned capacity);
 void remove_oldest(backlog_t *queue);

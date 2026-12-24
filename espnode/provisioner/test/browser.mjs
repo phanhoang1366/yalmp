@@ -64,6 +64,7 @@ try {
                   rain_raw: 0,
                 },
                 rain_mv: 0,
+                ...window.adcBatch,
                 age_ms: 100,
                 env_s: 5,
                 provisioning: true,
@@ -129,11 +130,33 @@ try {
   const readings = await page.innerText("#readings");
   for (const value of ["Invalid", "0 · 0 mV", "Disabled"])
     assert(readings.includes(value));
+  assert(await page.isHidden("#adc")); // Older firmware without batch statistics.
+  await page.evaluate(() => {
+    window.adcBatch = {
+      values: { rain_raw: 4095, soil_raw: 2469 },
+      rain_mv: null,
+      rain_adc: { min: 4095, median: 4095, max: 4095, spread: 0 },
+      soil_adc: { min: 2458, median: 2469, max: 2476, spread: 18 },
+    };
+  });
+  await page.waitForSelector("#adc");
+  assert.deepEqual(await page.locator("#adc tbody tr").allInnerTexts(), [
+    "Rain\t4095\t4095\t4095\t0",
+    "Soil\t2458\t2469\t2476\t18",
+  ]);
   if (process.env.SCREENSHOTS)
     await page.screenshot({
       path: join(root, "..", "connected.png"),
       fullPage: true,
     });
+  await page.evaluate(() => {
+    window.adcBatch.values.soil_raw = null;
+    delete window.adcBatch.soil_adc;
+  });
+  await page.waitForFunction(
+    () => document.querySelectorAll("#adc tbody tr").length === 1,
+  );
+  assert(!(await page.innerText("#adc")).includes("Soil"));
   await page.fill("[name=wifi_password]", "SYNTHETIC");
   await page.fill("[name=mqtt_password]", "SYNTHETIC");
   await page.click("#settings .primary");

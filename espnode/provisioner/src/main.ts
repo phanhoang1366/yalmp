@@ -170,6 +170,24 @@ async function readSettings() {
 function showSample(data: Data) {
   const values = data.values as Data;
   const old = Number(data.age_ms) > Number(data.env_s) * 3000;
+  const table = el<HTMLTableElement>("adc");
+  const body = table.tBodies[0];
+  body.replaceChildren();
+  for (const sensor of ["rain", "soil"]) {
+    const stats = data[sensor + "_adc"] as Data | undefined;
+    const raw = values[sensor + "_raw"];
+    if (old || data.age_ms == null || raw == null || stats?.median !== raw)
+      continue;
+    const counts = [stats.min, stats.median, stats.max, stats.spread];
+    if (!counts.every(Number.isInteger)) continue;
+    const row = body.insertRow();
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = sensor === "rain" ? "Rain" : "Soil";
+    row.append(label);
+    for (const count of counts) row.insertCell().textContent = String(count);
+  }
+  table.hidden = !body.rows.length;
   const reading = (key: string, unit: string, mv?: unknown) => {
     if (!(key in values)) return "Disabled";
     if (data.age_ms == null) return "Waiting";
