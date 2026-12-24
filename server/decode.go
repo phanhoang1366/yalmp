@@ -101,9 +101,18 @@ func number(v any, min, max float64) bool {
 	f, e := n.Float64()
 	return e == nil && f >= min && f <= max
 }
+
+const earliestUTC = 946684800000 // 2000-01-01 UTC, milliseconds
+const clockSkewMS = 5000
+
+var utcFormat = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$`)
+
 func timestamp(s string) (int64, bool) {
+	if !utcFormat.MatchString(s) {
+		return 0, false
+	}
 	t, e := time.Parse(time.RFC3339Nano, s)
-	return t.UnixMilli(), e == nil && strings.HasSuffix(s, "Z")
+	return t.UnixMilli(), e == nil && t.Year() > 0
 }
 func encode(v any) string { b, _ := json.Marshal(v); return string(b) }
 func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
@@ -138,7 +147,7 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 		return s, missingSource
 	}
 	s.source = str(m["source"])
-	if !sourceID.MatchString(s.source) || (s.gateway != "" || m["gateway"] == "landslided") && s.source != "gateway" {
+	if !sourceID.MatchString(s.source) || m["gateway"] == "landslided" && s.source != "gateway" {
 		return s, invalidSource
 	}
 	s.mode = str(m["deployment_mode"])
@@ -191,7 +200,7 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 	d, _ := m["data"].(object)
 	gw := s.gateway != ""
 	if gw && s.kind == "HEALTH" {
-		if has(m, "sequence") || has(m, "data") {
+		if has(m, "sequence") || has(m, "data") || has(m, "record_id") {
 			return s, invalid
 		}
 		s.basis = "reported_at"
@@ -216,14 +225,14 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 		s.key = encode([]string{s.session, s.seq})
 		if has(m, "record_id") {
 			s.record = str(m["record_id"])
-			if !gw || s.record == "" || s.kind != "ENV" && s.kind != "MOT" {
+			if !gw || s.record == "" || s.kind != "ENV" && s.kind != "MOT" && s.kind != "POS" {
 				return s, invalid
 			}
 			s.key = encode([]string{s.record})
-			// A durable SSP record has exactly one permissible source. Exclude
-			// that constant from its digest so a migrated retry matches a
-			// pre-revision commit with the same record_id and contents.
-			delete(m, "source")
+			// Preserve pre-source landslided MOT/ENV digests on migrated retries.
+			if s.source == "gateway" && s.kind != "POS" {
+				delete(m, "source")
+			}
 		}
 	}
 	s.hash = sha256.Sum256([]byte(encode(m)))
@@ -233,7 +242,7 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 		return s, invalid
 	}
 	s.at = at
-	if at > seen+5000 || at < 946684800000 {
+	if at > seen+clockSkewMS || at < earliestUTC {
 		s.suspect = true
 		s.at = seen
 	}
@@ -250,8 +259,7 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 			return s, invalid
 		}
 	case "POS":
-		fix, ok := timestamp(str(d["fix_at"]))
-		if gw || !ok || fix != at || d["valid"] != true || !number(d["latitude_deg"], -90, 90) || !number(d["longitude_deg"], -180, 180) || !number(d["horizontal_accuracy_m"], 0, math.MaxFloat64) || !number(d["fix_age_s"], 0, math.MaxFloat64) || d["altitude_m"] != nil && !number(d["altitude_m"], -math.MaxFloat64, math.MaxFloat64) {
+		if !decodePosition(&s, d, at) {
 			return s, invalid
 		}
 	case "HB", "HEALTH":
@@ -266,25 +274,74 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 		if s.kind == "HB" {
 			_, heap := uintField(d["free_heap_bytes"], 32)
 			flags, ok := uintField(d["flags"], 8)
-			if !gw || !heap || !ok || d["uart_tx_error"] != (flags&1 != 0) {
+			if !heap || !ok || d["uart_tx_error"] != (flags&1 != 0) {
 				return s, invalid
 			}
 		}
+		diagnostics := d
 		if gw {
 			h, ok := m["health"].(object)
 			if !ok || !boolean(h["serial_connected"]) {
 				return s, invalid
 			}
+			diagnostics = h
 			for _, k := range []string{"health", "statistics", "last_heartbeat", "storage", "delivery"} {
 				if has(m, k) {
 					d[k] = m[k]
 				}
 			}
 		}
+		for _, k := range []string{"receiver_connected", "fix_available"} {
+			if has(diagnostics, k) && !boolean(diagnostics[k]) {
+				return s, invalid
+			}
+		}
 	}
 	s.data = encode(d)
 	return s, nil
 }
+
+// Keep stamp and basis as the original envelope clock. Only a usable fix
+// supplies the POS history and freshness clock, even for a cached snapshot.
+func decodePosition(s *sample, d object, envelope int64) bool {
+	if d["valid"] != true || !number(d["latitude_deg"], -90, 90) ||
+		!number(d["longitude_deg"], -180, 180) || !number(d["fix_age_s"], 0, math.MaxFloat64) {
+		return false
+	}
+	if v := d["altitude_m"]; v != nil && !number(v, -math.MaxFloat64, math.MaxFloat64) {
+		return false
+	}
+	for _, key := range []string{"horizontal_accuracy_m", "hdop"} {
+		if v := d[key]; v != nil && !number(v, 0, math.MaxFloat64) {
+			return false
+		}
+	}
+	for _, key := range []string{"satellites", "fix_quality"} {
+		if v := d[key]; v != nil {
+			if n, ok := uintField(v, 8); !ok || key == "fix_quality" && n == 0 {
+				return false
+			}
+		}
+	}
+	fix, ok := timestamp(str(d["fix_at"]))
+	if d["fix_time_source"] == "untrusted" {
+		s.suspect = true
+		return d["fix_at"] == nil || ok
+	}
+	if has(d, "fix_time_source") && d["fix_time_source"] != "receiver" && d["fix_time_source"] != "estimated" {
+		return false
+	}
+	if !ok || fix > envelope+clockSkewMS {
+		return false
+	}
+	if fix < earliestUTC || fix > s.seen+clockSkewMS {
+		s.suspect = true
+	} else if !s.suspect {
+		s.at = fix
+	}
+	return true
+}
+
 func finite(v any, depth int) bool {
 	if depth > 32 {
 		return false

@@ -72,7 +72,11 @@ func (a *app) track(w http.ResponseWriter, r *http.Request) {
 		}
 		width = v
 	}
-	rows, e := a.db.reader.QueryContext(r.Context(), `SELECT at,session,latitude_deg,longitude_deg,mode='portable' AND valid=1 AND suspect=0 AND repeated=0 FROM readings WHERE node=? AND kind='POS' AND at>=? AND at<? ORDER BY at,id`, node, from, to)
+	rows, e := a.db.reader.QueryContext(r.Context(), `SELECT at,session,latitude_deg,longitude_deg,
+		kind='POS' AND mode='portable' AND valid=1 AND suspect=0
+		FROM readings WHERE node=? AND at>=? AND at<? AND kind IN ('POS','HB','HEALTH')
+		AND (kind='POS' AND repeated=0 OR `+positionLoss+`)
+		ORDER BY at,kind='POS' DESC,id`, node, from, to)
 	if e != nil {
 		reply(w, nil, e)
 		return

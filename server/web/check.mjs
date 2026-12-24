@@ -121,7 +121,7 @@ try {
           .first()
           .evaluate((e) => e.clientWidth > 55),
       );
-      assert.equal(await page.locator(".mapLinks a").count(), 2);
+      assert.equal(await page.locator(".mapLinks a").count(), 3);
       await page.locator("#mapInventory .leaflet-control-zoom-out").click();
       await page.waitForTimeout(500);
       const zoom = await page
@@ -142,7 +142,7 @@ try {
         }
         assert.equal(historyQueries, initial);
         assert.equal(await page.locator(".leaflet-container").count(), 1);
-        assert.equal(await page.locator(".leaflet-tooltip").count(), 2);
+        assert.equal(await page.locator(".leaflet-tooltip").count(), 3);
       }
       assert(polls >= start);
       assert.equal(await overview.locator("fieldset input:checked").count(), 2);
@@ -198,6 +198,35 @@ try {
       await page.getByText("Show path", { exact: true }).click();
       await page.getByText("Path for selected history range").waitFor();
       await check("path");
+      await page.locator("#station").selectOption("bridge-gps");
+      await page
+        .locator("#location")
+        .getByText(/Altitude 25.5 m/)
+        .waitFor();
+      assert.doesNotMatch(
+        await page.locator("#location").innerText(),
+        /Accuracy/,
+      );
+      assert.match(await page.locator("#current").innerText(), /Satellites/);
+      await page.locator("#diag-Location summary").click();
+      assert.match(
+        await page.locator("#diag-Location").innerText(),
+        /Fix available\s+No/,
+      );
+      await page.locator("#history select").nth(1).selectOption("hdop");
+      await page.locator("#history svg").waitFor();
+      await page.locator("#location button").first().click();
+      await page.locator("#location .map").waitFor();
+      await page
+        .locator('#location .leaflet-overlay-pane path:not([fill="none"])')
+        .waitFor();
+      assert.equal(
+        await page
+          .locator('#location .leaflet-overlay-pane path:not([fill="none"])')
+          .count(),
+        1,
+      );
+      await check("gateway-gps");
       await page.locator("#station").selectOption("duo-s-01");
       await page.getByText(/Configured installation/).waitFor();
       if (process.env.SW_CALIBRATION) {
@@ -285,8 +314,8 @@ try {
       }
       await page.getByRole("link", { name: "System", exact: true }).click();
       await page.getByText("Write failures").waitFor();
-        await page.getByText("Missing source", { exact: true }).waitFor();
-        await page.getByText("Invalid or conflicting source in packet").waitFor();
+      await page.getByText("Missing source", { exact: true }).waitFor();
+      await page.getByText("Invalid or conflicting source in packet").waitFor();
       await check("system");
       await page.getByRole("link", { name: "Overview", exact: true }).click();
       mode = "error";

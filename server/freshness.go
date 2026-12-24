@@ -116,6 +116,12 @@ func applyFreshness(n object, latest map[string]object, t int64, c cadence) {
 		if age := t - diagAt; age >= 0 && age <= c.limit(diagKind) {
 			state = "Reporting"
 		}
+		// Direct HB reports device liveness without a bundled HEALTH
+		// snapshot. Keep sensor flags on their original diagnostic clock.
+		if h := latest["HEALTH"]; diagKind == "HB" && diag["gateway"] == "" && h != nil && h["session"] == diag["session"] {
+			diag = h
+			diagAt = h["at"].(int64)
+		}
 		json.Unmarshal(diag["data"].(json.RawMessage), &health)
 		if inner, ok := health["health"].(object); ok {
 			health = inner
@@ -136,6 +142,15 @@ func applyFreshness(n object, latest map[string]object, t int64, c cadence) {
 		covered := diag != nil && diagAt >= at && diagAt <= t
 		same := diag != nil && diag["session"] == v["session"]
 		stale := age < 0 || age > limit || covered && !same
+		if k == "POS" {
+			// Age at acceptance is a lower bound. The capture clock already
+			// includes transport delay and time spent in the outbox.
+			var fix struct {
+				Age float64 `json:"fix_age_s"`
+			}
+			json.Unmarshal(v["data"].(json.RawMessage), &fix)
+			stale = stale || fix.Age*1000 > float64(limit)
+		}
 		if covered && same {
 			stale = stale || (k == "MOT" || k == "ENV") && health["serial_connected"] == false ||
 				k == "MOT" && health["motion_stale"] == true || k == "ENV" && health["environment_stale"] == true
@@ -158,3 +173,12 @@ func applyFreshness(n object, latest map[string]object, t int64, c cadence) {
 		}
 	}
 }
+
+// Both the latest marker and historical path must respect explicit loss
+// of navigation, even when a later heartbeat omits receiver state.
+const positionLoss = `kind IN ('HEALTH','HB') AND suspect=0 AND (
+	CASE WHEN coalesce(gateway,'')='' THEN
+		data->>'receiver_connected'=0 OR data->>'fix_available'=0
+	ELSE serial_connected=0 OR data->>'$.health.receiver_connected'=0
+		OR data->>'$.health.fix_available'=0 END
+)`

@@ -506,6 +506,9 @@ export class HistoryChart {
                   "longitude_deg",
                   "altitude_m",
                   "horizontal_accuracy_m",
+                  "hdop",
+                  "satellites",
+                  "fix_quality",
                 ].includes(line.field)
               ? "POS"
               : "ENV";
@@ -528,7 +531,8 @@ export class HistoryChart {
           Y = y(p.value);
         path += p.split
           ? "M" + X + " " + Y
-          : rain || line.field === "battery_pct"
+          : rain ||
+              ["battery_pct", "satellites", "fix_quality"].includes(line.field)
             ? "H" + X + "V" + Y
             : "L" + X + " " + Y;
         if (p.split && (!data[i + 1] || data[i + 1].split)) path += "v0.25";

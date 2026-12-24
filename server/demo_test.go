@@ -32,16 +32,20 @@ func TestGenerateDemo(t *testing.T) {
 	if _, e = db.writer.Exec(`UPDATE readings SET data=json_set(data,'$.peak_g',6.5,'$.rms_g',0), impacts=3,vibrations=1 WHERE node='demo' AND at=?`, at-30000); e != nil {
 		t.Fatal(e)
 	}
-	for _, name := range []string{"gateway_metadata", "gateway_status", "gateway_motion", "gateway_health", "gateway_environment", "ios_metadata", "ios_status", "ios_motion_invalid", "ios_health_background", "ios_environment",
+	for _, name := range []string{"gateway_metadata", "gateway_status", "gateway_motion", "gateway_health", "gateway_environment", "gateway_position", "gateway_health_no_fix", "ios_metadata", "ios_status", "ios_motion_invalid", "ios_health_background", "ios_environment",
 		"android_metadata", "android_motion", "android_environment", "android_health_no_env", "esp32_metadata", "esp32_environment", "esp32_environment_analog", "future_metadata", "future_environment"} {
 		s := fixture(t, name)
 		s.at = at
 		s.seen = at
+		if name == "gateway_position" {
+			s.at -= 10000
+			s.data = strings.Replace(s.data, "2026-12-19T12:34:46.000Z", time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano), 1)
+		}
 		if strings.HasPrefix(name, "ios_") {
 			s.at -= 90000
 			s.seen = s.at
 		}
-		s.stamp = time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano)
+		s.stamp = time.UnixMilli(s.seen).UTC().Format(time.RFC3339Nano)
 		put(t, db, s)
 	}
 	// Backfill a soil ramp and a wet/dry cycle before the latest snapshot.

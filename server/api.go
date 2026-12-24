@@ -169,7 +169,7 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 	reply(w, rows, e)
 }
 
-var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "light_lux": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "battery_pct": "HEALTH"}
+var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "light_lux": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "satellites": "POS", "hdop": "POS", "fix_quality": "POS", "battery_pct": "HEALTH"}
 
 type bucket struct {
 	Steps       []step   `json:"steps,omitempty"`
@@ -235,7 +235,12 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	stmt, e := tx.PrepareContext(r.Context(), "SELECT max(at),min("+field+"),max("+field+"),sum(impacts),sum(vibrations),count(*)-count("+field+"),sum(suspect) FROM readings WHERE node=? AND kind=? AND at>=? AND at<?"+fieldFilter(field)+" HAVING count(*)>0")
+	column := channelColumn(field)
+	where := " FROM readings WHERE node=? AND kind=? AND at>=? AND at<?" + fieldFilter(field)
+	if channels[field] == "POS" {
+		where += " AND suspect=0 AND repeated=0"
+	}
+	stmt, e := tx.PrepareContext(r.Context(), "SELECT max(at),min("+column+"),max("+column+"),sum(impacts),sum(vibrations),count(*)-count("+column+"),sum(suspect)"+where+" HAVING count(*)>0")
 	if e != nil {
 		reply(w, nil, e)
 		return
@@ -245,7 +250,7 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 	if q.Get("times") == "1" {
 		// Match the extrema in the same read snapshot. Bucket end may be
 		// an invalid sample, or minutes after the actual maximum.
-		times, e = tx.PrepareContext(r.Context(), "SELECT min(at) FILTER(WHERE "+field+"=?),min(at) FILTER(WHERE "+field+"=?),min(at) FILTER(WHERE impacts>0),min(at) FILTER(WHERE vibrations>0) FROM readings WHERE node=? AND kind=? AND at>=? AND at<?")
+		times, e = tx.PrepareContext(r.Context(), "SELECT min(at) FILTER(WHERE "+column+"=?),min(at) FILTER(WHERE "+column+"=?),min(at) FILTER(WHERE impacts>0),min(at) FILTER(WHERE vibrations>0)"+where)
 		if e != nil {
 			reply(w, nil, e)
 			return
@@ -312,7 +317,15 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 		header = append(header, derivedNames[sensor], "profile_version", "provisional", "out_of_range", "repeated")
 		order = ",extended,id"
 	}
-	rows, e := tx.QueryContext(r.Context(), "SELECT at,stamp,basis,seen,session,gateway,seq,record,tick,suspect,"+field+",impacts,vibrations,repeated"+filter+order, argsQuery...)
+	extraColumns := ""
+	count := 13
+	if channels[field] == "POS" {
+		count += 3
+		header = append(header, "fix_at", "fix_time_source", "fix_age_s", "repeated")
+		extraColumns = ",data->>'fix_at',data->>'fix_time_source',data->>'fix_age_s'"
+		order = ",id"
+	}
+	rows, e := tx.QueryContext(r.Context(), "SELECT at,stamp,basis,seen,session,gateway,seq,record,tick,suspect,"+channelColumn(field)+",impacts,vibrations"+extraColumns+",repeated"+filter+order, argsQuery...)
 	if e != nil {
 		reply(w, nil, e)
 		return
@@ -322,18 +335,19 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 	w.Header().Set("Content-Disposition", "attachment; filename=history.csv")
 	out := csv.NewWriter(w)
 	out.Write(header)
-	var vals [13]any
-	var args [14]any
+	vals := make([]any, count)
+	args := make([]any, count+1)
 	for i := range vals {
 		args[i] = &vals[i]
 	}
 	var repeat bool
-	args[13] = &repeat
+	args[count] = &repeat
+	row := make([]string, count, len(header))
 	for rows.Next() {
-		if rows.Scan(args[:]...) != nil {
+		if rows.Scan(args...) != nil {
 			panic(http.ErrAbortHandler)
 		}
-		var row [13]string
+		clear(row)
 		for i, v := range vals {
 			if v != nil {
 				row[i] = fmt.Sprint(v)
@@ -342,7 +356,10 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 				}
 			}
 		}
-		record := row[:]
+		record := row
+		if channels[field] == "POS" {
+			record = append(record, strconv.FormatBool(repeat))
+		}
 		if d != nil {
 			extra := []string{"", "", "", "", strconv.FormatBool(repeat)}
 			if !repeat && row[9] == "0" {
@@ -377,7 +394,7 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 
 func (a *app) latestReadings(ctx context.Context, tx *sql.Tx, n object, latest map[string]object, t int64) error {
 	for _, k := range []string{"HB", "HEALTH", "MOT", "ENV", "POS"} {
-		rows, e := query(ctx, tx, `SELECT at,seen,stamp,basis,session,gateway,mode,seq,tick,data,impacts,vibrations FROM readings
+		rows, e := query(ctx, tx, `SELECT at,seen,stamp,basis,session,gateway,mode,seq,record,tick,data,impacts,vibrations FROM readings
  WHERE node=? AND kind=? AND suspect=0 AND repeated=0 ORDER BY at DESC, extended DESC, id DESC LIMIT 1`, n["node"], k)
 		if e != nil {
 			return e
@@ -394,11 +411,31 @@ func (a *app) latestReadings(ctx context.Context, tx *sql.Tx, n object, latest m
 		}
 	}
 	applyFreshness(n, latest, t, c)
+	if p := latest["POS"]; p != nil && p["stale"] == false {
+		var lost bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM readings
+			WHERE node=? AND at BETWEEN ? AND ? AND session=? AND `+positionLoss+`)`,
+			node, p["at"], t, p["session"]).Scan(&lost)
+		if err != nil {
+			return err
+		}
+		p["stale"] = lost
+	}
 	return nil
 }
 
-// Only allowlisted channels reach the query builders. An omitted field is
-// unrelated to this series, while an explicit null is a missing measurement.
+// Only allowlisted channels reach the query builders. Read the optional
+// GPS fields from stored JSON so existing databases need no migration.
+func channelColumn(field string) string {
+	switch field {
+	case "hdop", "satellites", "fix_quality":
+		return "json_extract(data,'$." + field + "')"
+	}
+	return field
+}
+
+// An omitted environmental field is unrelated to this series.
+// An explicit null is a missing measurement.
 func fieldFilter(field string) string {
 	if channels[field] == "ENV" {
 		return " AND json_type(data,'$." + field + "') IS NOT NULL"

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "node_id": "bridge-gps",
+  "source": "gateway",
+  "message_type": "POS",
+  "session_id": "0123456789abcdef0123456789abcdef",
+  "gateway_session_id": "fedcba9876543210fedcba9876543210",
+  "sequence": 43,
+  "mcu_uptime_ms": 720001,
+  "received_at": "2026-12-19T12:34:56.000Z",
+  "deployment_mode": "portable",
+  "data": {
+    "valid": true,
+    "latitude_deg": 0.005,
+    "longitude_deg": 0.006,
+    "fix_age_s": 0.25,
+    "fix_at": null,
+    "fix_time_source": "untrusted"
+  }
+}

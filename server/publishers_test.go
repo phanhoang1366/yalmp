@@ -257,7 +257,7 @@ func TestRejectedPublisherInput(t *testing.T) {
 			t.Fatal(tc.Name, e)
 		}
 	}
-	for _, tail := range []string{`"source":null`, `"source":""`, `"source":123`, `"source":"a/b"`, `"source":"android","gateway_session_id":"x"`, `"source":"ios","gateway":"landslided"`} {
+	for _, tail := range []string{`"source":null`, `"source":""`, `"source":123`, `"source":"a/b"`, `"source":"ios","gateway":"landslided"`} {
 		if _, e = decode(prefix, prefix+"/a/meta", []byte(`{"node_id":"a","schema_version":1,`+tail+`}`), now()); e != invalidSource {
 			t.Fatal(tail, e)
 		}

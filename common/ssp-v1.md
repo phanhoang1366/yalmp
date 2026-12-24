@@ -1,5 +1,7 @@
 # SSP v1 serial contract
 
+These three frames describe the implemented serial link. Phase B.8 will need a separately tested GPS extension for the [MQTT position handoff](mqtt-v1.md#gateway-pos-example-for-phase-b8). Keep the MCU uptime and the acquisition age independent of UTC and preserve timestamp provenance. This document assigns no POS frame syntax or flag bits.
+
 The STM32 sends ASCII from USART6 TX (PA11) to the Duo S A18/UART1_RX, normally `/dev/ttyS1`, at 115200 baud, 8N1. The gateway is receive-only. Frames are at most 256 bytes including CRLF. The C buffer also reserves a terminating NUL outside the transmitted length.
 
 ```text

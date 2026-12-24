@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "node_id": "field-unit",
+  "source": "esp32",
+  "session_id": "session-1",
+  "sequence": 5,
+  "source_uptime_ms": 321000,
+  "measured_at": "2026-12-19T12:34:56.000Z",
+  "deployment_mode": "stationary",
+  "message_type": "POS",
+  "data": {
+    "valid": true,
+    "latitude_deg": 0,
+    "longitude_deg": 0,
+    "fix_age_s": 90,
+    "fix_at": "2026-12-19T12:33:26.000Z",
+    "fix_time_source": "estimated"
+  }
+}

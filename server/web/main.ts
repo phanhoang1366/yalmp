@@ -87,6 +87,9 @@ const fields: Record<string, [string, string, string, string, number]> = {
   longitude_deg: ["POS", "location", "Longitude", "°", 5],
   altitude_m: ["POS", "location", "Altitude", "m", 1],
   horizontal_accuracy_m: ["POS", "location", "Accuracy", "m", 1],
+  hdop: ["POS", "location", "HDOP", "", 2],
+  satellites: ["POS", "location", "Satellites", "", 0],
+  fix_quality: ["POS", "location", "Fix quality", "", 0],
   battery_pct: ["HEALTH", "battery", "Battery", "%", 0],
 };
 const el = (id: string) => document.getElementById(id)!;
@@ -200,6 +203,11 @@ const available = (n: Station) =>
         !!n.latest.ENV?.derived?.[k] && n.meta?.capabilities?.[cap] !== false
       );
     const r = n.latest[kind];
+    if (kind === "POS" && !["latitude_deg", "longitude_deg"].includes(k))
+      return (
+        n.meta?.capabilities?.[cap] !== false &&
+        (typeof r?.data[k] === "number" || k in n.last_valid)
+      );
     return (
       n.meta?.capabilities?.[cap] ??
       (k in (r?.data ?? {}) || k in (r?.fields ?? {}) || k in n.last_valid)
@@ -305,7 +313,7 @@ function faults(n: Station) {
     h = n.latest.HEALTH?.data ?? {},
     g = (
       (n.latest.HB?.at ?? 0) > (n.latest.HEALTH?.at ?? 0)
-        ? n.latest.HB.data.health
+        ? (n.latest.HB.data.health ?? n.latest.HB.data)
         : (h.health ?? h)
     ) as Record<string, unknown>;
   return [
@@ -471,7 +479,7 @@ function render() {
       keys
         .map<[string, string, string, number]>((k) => [
           k,
-          fields[k][2] + " (" + fields[k][3] + ")",
+          fields[k][2] + (fields[k][3] ? " (" + fields[k][3] + ")" : ""),
           fields[k][3],
           fields[k][4],
         ])

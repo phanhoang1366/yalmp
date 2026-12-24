@@ -81,9 +81,18 @@ export function diagnostics(root: HTMLElement, n: Station) {
     if (group.id === focus) summary.focus({ preventScroll: true });
   }
   const { HEALTH: health, HB: hb } = n.latest;
-  const latest = hb && (!health || hb.at > health.at) ? hb : health;
+  const latest =
+    hb &&
+    (!health ||
+      (hb.at > health.at && (hb.gateway || hb.session !== health.session)))
+      ? hb
+      : health;
   const h = latest?.data ?? {};
   const gateway = h.health as Record<string, unknown> | undefined;
+  const previous =
+    health && latest === hb && health.session === hb.session
+      ? (health.data.health as Record<string, unknown> | undefined)
+      : undefined;
   const stats = h.statistics as Record<string, unknown> | undefined;
   const delivery = h.delivery as Record<string, unknown> | undefined;
   const storage = h.storage as Record<string, unknown> | undefined;
@@ -156,6 +165,18 @@ export function diagnostics(root: HTMLElement, n: Station) {
       : "",
   );
   section("Location", [
+    [
+      "Receiver connected",
+      gateway?.receiver_connected ??
+        h.receiver_connected ??
+        previous?.receiver_connected,
+    ],
+    [
+      "Fix available",
+      gateway?.fix_available ?? h.fix_available ?? previous?.fix_available,
+    ],
+    ["Fix time source", n.latest.POS?.data.fix_time_source],
+    ["Fix age at acceptance", n.latest.POS?.data.fix_age_s, "s"],
     ["Background location", h.background_location_enabled, "enabled"],
     ["Updates paused", h.location_updates_paused],
     ["Last fix age", h.last_location_age_s, "s"],

@@ -20,6 +20,8 @@ HEALTH independently reports whether the last valid **sensor sample** was over f
 | HEALTH | 20 s | Greater of 20 s and two publication intervals |
 | POS, unknown mode | 30 s | Continuous 10 s, periodic twice the interval plus 30 s |
 
+For [POS](../common/mqtt-v1.md#position-and-gps-time), use elapsed time since `fix_at` and the reported `fix_age_s` at acceptance as independent lower bounds on age. Both must be within the limit. A publisher can accept the same cached measurement at a later time. A new sequence, reboot, broker delivery or HEALTH cannot advance that fix. A same-session receiver disconnect, serial loss on a gateway or `fix_available: false` at or after capture marks the location stale until a later fix. Last known coordinates can remain visible as stale. Untimed or explicitly untrusted fixes never replace them.
+
 MQTT v1 does not require publishers to advertise their schedule. Background permission, deployment mode and location capability cannot establish position cadence. Set SW_INTERVALS as JSON keyed by exact node ID, for example in the service environment file.
 
 ```sh

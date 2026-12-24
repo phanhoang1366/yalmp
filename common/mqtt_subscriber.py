@@ -29,6 +29,44 @@ ENV_FIELDS = {
 }
 
 
+def validate_motion(data, gateway):
+    valid = data.get("valid")
+    fields = ("rms_g", "peak_g", "roll_deg", "pitch_deg")
+    if type(valid) is not bool or not set(fields) <= data.keys():
+        raise ValueError("incomplete motion summary")
+    maximum = 8 if gateway else sys.float_info.max
+    for key, low, high in zip(fields, (0, 0, -180.001, -90.001), (maximum, maximum, 180.001, 90.001)):
+        value = data[key]
+        if not valid:
+            if value is not None:
+                raise ValueError("invalid motion requires null measurements")
+        elif not gateway and low < 0 and value is None:
+            continue
+        elif type(value) not in (int, float) or not low <= value <= high:
+            raise ValueError(f"invalid {key}")
+
+    counters = ("impact_events", "vibration_events")
+    if gateway or any(key in data for key in counters):
+        for key in counters:
+            if type(data.get(key)) is not int or not 0 <= data[key] < 2**32:
+                raise ValueError(f"invalid {key}")
+    if gateway:
+        flags = data.get("flags")
+        if type(flags) is not int or not 0 <= flags <= 255:
+            raise ValueError("invalid motion flags")
+        for bit, key in enumerate(("vibration_active", "impact", "valid", "overrun", "i2c_fault")):
+            if data.get(key) is not bool(flags & (1 << bit)):
+                raise ValueError(f"flag mismatch for {key}")
+    elif valid:
+        crest = data.get("crest_factor")
+        if (type(data.get("impact")) is not bool or type(data.get("vibration_active")) is not bool
+                or crest is not None and (type(crest) not in (float, int) or not 0 <= crest <= sys.float_info.max)):
+            raise ValueError("invalid motion indicators")
+    elif ("impact" not in data or data["impact"] is not None or "vibration_active" not in data
+          or data["vibration_active"] is not None and type(data["vibration_active"]) is not bool):
+        raise ValueError("invalid degraded motion indicators")
+
+
 def validate_environment(data, ssp):
     if not ENV_FIELDS.keys() & data.keys():
         raise ValueError("missing environmental channels")
@@ -54,11 +92,60 @@ def validate_environment(data, ssp):
 
 
 def timestamp(value):
-    if not isinstance(value, str):
-        raise ValueError("timestamp must be a string")
-    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if dt.utcoffset() is None:
-        raise ValueError("timestamp must carry a time zone")
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z", value):
+        raise ValueError("expected a UTC timestamp ending in Z")
+    dt = datetime.fromisoformat(value[:-1] + "+00:00")
+    return dt.replace(microsecond=dt.microsecond // 1000 * 1000)
+
+
+def validate_position(data, envelope_time):
+    if data.get("valid") is not True:
+        raise ValueError("POS requires a valid fix")
+    limit = sys.float_info.max
+    for key, low, high in (
+        ("latitude_deg", -90, 90), ("longitude_deg", -180, 180),
+        ("fix_age_s", 0, limit), ("horizontal_accuracy_m", 0, limit),
+        ("altitude_m", -limit, limit), ("hdop", 0, limit),
+        ("satellites", 0, 255), ("fix_quality", 1, 255),
+    ):
+        value = data.get(key)
+        if value is None and key not in ("latitude_deg", "longitude_deg", "fix_age_s"):
+            continue
+        if (type(value) not in (int, float) or not low <= value <= high
+                or (key in ("satellites", "fix_quality") and type(value) is not int)):
+            raise ValueError(f"invalid {key}")
+    source = data.get("fix_time_source", "receiver")
+    if source not in ("receiver", "estimated", "untrusted"):
+        raise ValueError("invalid fix time source")
+    if source == "untrusted" and data.get("fix_at") is None:
+        return
+    fix = timestamp(data.get("fix_at"))
+    if source != "untrusted" and (fix - envelope_time).total_seconds() > 5:
+        raise ValueError("fix postdates the envelope")
+
+
+def validate_diagnostics(packet, gateway):
+    data = packet.get("data", {})
+    health = packet.get("health") if gateway else data
+    if gateway and (not isinstance(health, dict) or type(health.get("serial_connected")) is not bool):
+        raise ValueError("missing gateway serial status")
+    for key in ("receiver_connected", "fix_available"):
+        if key in health and type(health[key]) is not bool:
+            raise ValueError(f"invalid {key}")
+    for key in ("motion_stale", "environment_stale", "location_updates_paused",
+                "background_location_enabled", "background_monitoring_enabled"):
+        if key in data and type(data[key]) is not bool:
+            raise ValueError(f"invalid {key}")
+    battery = data.get("battery_pct")
+    if battery is not None and (type(battery) not in (int, float) or not 0 <= battery <= 100):
+        raise ValueError("invalid battery percentage")
+    if packet["message_type"] == "HB":
+        heap, flags = data.get("free_heap_bytes"), data.get("flags")
+        if (type(heap) is not int or not 0 <= heap < 2**32
+                or type(flags) is not int or not 0 <= flags <= 255
+                or data.get("uart_tx_error") is not bool(flags & 1)):
+            raise ValueError("invalid heartbeat")
 
 
 def decode(topic, payload):
@@ -86,7 +173,7 @@ def decode(topic, payload):
     gateway = "gateway_session_id" in packet
     if gateway and (not isinstance(packet["gateway_session_id"], str) or not packet["gateway_session_id"]):
         raise ValueError("invalid gateway session")
-    if (gateway or packet.get("gateway") == "landslided") and source != "gateway":
+    if packet.get("gateway") == "landslided" and source != "gateway":
         raise ValueError("conflicting gateway source")
     if "deployment_mode" in packet and packet["deployment_mode"] not in ("portable", "stationary"):
         raise ValueError("invalid deployment mode")
@@ -116,7 +203,12 @@ def decode(topic, payload):
     if not isinstance(packet.get("session_id"), str) or not packet["session_id"]:
         raise ValueError("missing session identity")
 
-    gateway_health = kind == "HEALTH" and "gateway_session_id" in packet and "reported_at" in packet
+    if "record_id" in packet and (not gateway or kind not in ("MOT", "ENV", "POS")
+                                  or not isinstance(packet["record_id"], str) or not packet["record_id"]):
+        raise ValueError("invalid durable record")
+    gateway_health = kind == "HEALTH" and gateway
+    if gateway_health and ("sequence" in packet or "data" in packet):
+        raise ValueError("gateway timer HEALTH must be unsequenced")
     if not gateway_health:
         if type(packet.get("sequence")) is not int or packet["sequence"] < 0:
             raise ValueError("missing or invalid sequence")
@@ -127,35 +219,32 @@ def decode(topic, payload):
             raise ValueError("invalid source uptime")
         if not 1 <= packet["sequence"] < 2**64:
             raise ValueError("invalid direct sequence")
-        timestamp(packet["measured_at"])
+        envelope_time = timestamp(packet.get("measured_at"))
         if packet.get("deployment_mode") not in {"portable", "stationary"}:
             raise ValueError("invalid deployment mode")
     elif not gateway_health:
         if type(packet.get("mcu_uptime_ms")) is not int or not 0 <= packet["mcu_uptime_ms"] < 2**32 or packet["sequence"] >= 2**32:
             raise ValueError("missing MCU uptime")
-        timestamp(packet["received_at"])
+        envelope_time = timestamp(packet.get("received_at"))
     else:
-        timestamp(packet["reported_at"])
+        envelope_time = timestamp(packet.get("reported_at"))
 
     if kind == "ENV":
         validate_environment(packet["data"], gateway)
     elif kind == "MOT":
-        data = packet["data"]
-        if not isinstance(data.get("valid"), bool) or not {"rms_g", "peak_g", "roll_deg", "pitch_deg"} <= data.keys():
-            raise ValueError("incomplete motion summary")
-        if data["valid"] and any(type(data[field]) not in (int, float) for field in ("rms_g", "peak_g")):
-            raise ValueError("valid motion needs numeric RMS and peak")
-        if not data["valid"] and any(data[field] is not None for field in ("rms_g", "peak_g", "roll_deg", "pitch_deg")):
-            raise ValueError("invalid motion requires null measurements")
+        validate_motion(packet["data"], gateway)
     elif kind == "POS":
-        timestamp(packet["data"]["fix_at"])
-        if not {"latitude_deg", "longitude_deg", "horizontal_accuracy_m", "fix_age_s", "valid"} <= packet["data"].keys():
-            raise ValueError("incomplete location fix")
+        validate_position(packet["data"], envelope_time)
+    elif kind in ("HB", "HEALTH"):
+        validate_diagnostics(packet, gateway)
     return packet
 
 
 def check_fixtures():
     expected = {
+        "gateway_position": "POS", "gateway_position_untrusted": "POS",
+        "esp32_gateway_position": "POS", "direct_position_cached": "POS",
+        "gateway_health_no_fix": "HEALTH", "direct_heartbeat": "HB",
         "gateway_motion": "MOT", "gateway_environment": "ENV", "gateway_health": "HEALTH",
         "gateway_metadata": "meta",
         "gateway_status": "status", "gateway_heartbeat": "HB",
@@ -211,6 +300,17 @@ def check_fixtures():
         pass
     else:
         raise ValueError("accepted conflicting source evidence")
+
+    for name in ("ios_position", "gateway_position"):
+        original = json.loads((FIXTURES / f"{name}.json").read_bytes())
+        topic = f"{PREFIX}/{original['node_id']}/telemetry/position"
+        for case in json.loads((FIXTURES.parent / "mqtt_pos_rejected.json").read_bytes()):
+            packet = dict(original, data={**original["data"], **case["override"]})
+            try:
+                decode(topic, json.dumps(packet))
+            except ValueError:
+                continue
+            raise ValueError(f"accepted malformed {name}: {case['name']}")
 
     bad_env = json.loads((FIXTURES / "esp32_environment.json").read_bytes())
     for case in json.loads((FIXTURES.parent / "mqtt_env_rejected.json").read_bytes()):

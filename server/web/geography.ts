@@ -29,7 +29,7 @@ function locate(n: Station, offline: boolean): Place | undefined {
         point: [d.latitude_deg, d.longitude_deg],
         at: pos.at,
         ttl: pos.ttl_ms,
-        mode: pos.mode,
+        mode: pos.mode || "unspecified",
         state,
         stale: pos.stale || offline || n.state !== "Reporting",
         radius:
@@ -125,6 +125,9 @@ export class Geography {
         : p.mode + " · measured",
       p.altitude != null ? "Altitude " + p.altitude.toFixed(1) + " m" : "",
       p.radius != null ? "Accuracy " + p.radius.toFixed(1) + " m" : "",
+      n?.latest.POS?.data.fix_time_source === "estimated"
+        ? "Estimated fix time"
+        : "",
       p.at != null
         ? "Fix " +
           duration(Math.max(0, this.now - p.at) / 1000) +

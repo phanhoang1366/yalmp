@@ -2,6 +2,7 @@
   "schema_version": 1,
   "node_id": "bench-a",
   "source": "esp32",
+  "gateway": "landslided",
   "gateway_session_id": "session-with-conflicting-identity",
   "capabilities": {
     "air_temperature": true

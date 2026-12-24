@@ -171,8 +171,9 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 			if s.gateway != "" {
 				extended = prev + int64(int32(*s.tick-tick))
 			}
-			if (s.gateway == "" && s.kind != "POS" && abs((s.at-at)-(extended-prev)) > 30000) ||
-				(extended < prev && s.at > at) {
+			// The snapshot tick can advance while its cached fix gets older.
+			if s.kind != "POS" && (s.gateway == "" && abs((s.at-at)-(extended-prev)) > 30000 ||
+				extended < prev && s.at > at) {
 				s.suspect = true
 				s.at = s.seen
 			}
@@ -198,6 +199,13 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 			}
 		}
 	}
+	if s.kind == "POS" && !s.suspect {
+		// A new transmission (even after restart) may carry the same fix.
+		e = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM readings WHERE node=? AND kind='POS' AND at=? AND suspect=0 AND repeated=0)`, s.node, s.at).Scan(&repeated)
+		if e != nil {
+			return e
+		}
+	}
 	res, e = tx.Exec(`INSERT INTO readings(node,kind,session,gateway,mode,record,seq,stamp,basis,tick,extended,at,seen,suspect,data,repeated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.node, s.kind, s.session, s.gateway, s.mode, s.record, s.seq, s.stamp, s.basis, s.tick, extended, s.at, s.seen, s.suspect, s.data, repeated)
 	if e != nil {
 		return e
@@ -210,7 +218,7 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 			AND CASE ? WHEN 'MOT' THEN key IN ('peak_g','rms_g','roll_deg','pitch_deg')
 			  WHEN 'ENV' THEN key IN ('rain_raw','soil_raw','temperature_c','humidity_percent','pressure_hpa','light_lux')
 			  WHEN 'HEALTH' THEN key='battery_pct'
-			  WHEN 'POS' THEN key IN ('latitude_deg','longitude_deg','altitude_m','horizontal_accuracy_m') END
+			  WHEN 'POS' THEN key IN ('latitude_deg','longitude_deg','altitude_m','horizontal_accuracy_m','hdop','satellites','fix_quality') END
 			ON CONFLICT(node,field) DO UPDATE SET at=excluded.at WHERE at<excluded.at`, s.node, s.at, s.kind, s.data, s.data, s.kind)
 		if e != nil {
 			return e

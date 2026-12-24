@@ -20,7 +20,7 @@ from landslided.health import Health, SequenceTracker
 from landslided.models import Heartbeat, envelope
 from landslided.mqtt_client import MqttPublisher
 from landslided.protocol import StreamParser
-from mqtt_subscriber import FIXTURES, decode, subscribe
+from mqtt_subscriber import FIXTURES, SUFFIXES, decode, subscribe
 
 
 def fixture(name):
@@ -31,6 +31,51 @@ VECTORS = fixture("../ssp_v1.json")
 
 
 class ContractTests(unittest.TestCase):
+    def test_platform_independent_envelopes(self):
+        for name in ("gateway_motion", "gateway_environment", "gateway_position", "gateway_heartbeat",
+                     "gateway_health", "ios_motion", "ios_environment", "ios_position", "direct_heartbeat",
+                     "ios_health", "esp32_gateway_position", "gateway_status", "gateway_metadata"):
+            packet = fixture(name + ".json")
+            packet.pop("gateway", None)
+            packet["source"] = "future.v2"
+            suffix = SUFFIXES.get(packet.get("message_type"), "status" if "online" in packet else "meta")
+            with self.subTest(name=name):
+                topic = f"slopewatch/v1/nodes/{packet['node_id']}/{suffix}"
+                self.assertEqual(decode(topic, json.dumps(packet)), packet)
+
+    def test_position_provenance_and_legacy_age(self):
+        for name in ("ios_position", "gateway_position"):
+            packet = fixture(name + ".json")
+            topic = f"slopewatch/v1/nodes/{packet['node_id']}/telemetry/position"
+            self.assertEqual(decode(topic, json.dumps(packet)), packet)
+            data = packet["data"]
+            del data["fix_at"]
+            for source in ("receiver", "estimated"):
+                data["fix_time_source"] = source
+                with self.subTest(name=name, source=source), self.assertRaises(ValueError):
+                    decode(topic, json.dumps(packet))
+            data.update(fix_time_source="untrusted", hdop=0, satellites=0, horizontal_accuracy_m=None)
+            self.assertEqual(decode(topic, json.dumps(packet)), packet)
+
+    def test_no_fix_is_diagnostic_only(self):
+        for name, key in (("gateway_health_no_fix", "health"), ("ios_health", "data")):
+            packet = fixture(name + ".json")
+            topic = f"slopewatch/v1/nodes/{packet['node_id']}/diagnostics"
+            packet[key].update(receiver_connected=True, fix_available=False)
+            self.assertEqual(decode(topic, json.dumps(packet)), packet)
+            packet[key]["fix_available"] = 0
+            with self.assertRaises(ValueError):
+                decode(topic, json.dumps(packet))
+
+    def test_snapshot_consistency(self):
+        for name, key, value in (("gateway_motion", "valid", False), ("gateway_motion", "flags", 0),
+                                 ("direct_heartbeat", "uart_tx_error", True), ("ios_motion", "roll_deg", 200)):
+            packet = fixture(name + ".json")
+            packet["data"][key] = value
+            suffix = SUFFIXES[packet["message_type"]]
+            with self.subTest(name=name, key=key), self.assertRaises(ValueError):
+                decode(f"slopewatch/v1/nodes/{packet['node_id']}/{suffix}", json.dumps(packet))
+
     def test_source_is_mandatory_and_extensible(self):
         missing = fixture("../mqtt_missing_source.json")
         with self.assertRaisesRegex(ValueError, "missing source"):

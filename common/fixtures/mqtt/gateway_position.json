@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "node_id": "bridge-gps",
+  "source": "gateway",
+  "message_type": "POS",
+  "session_id": "0123456789abcdef0123456789abcdef",
+  "gateway_session_id": "fedcba9876543210fedcba9876543210",
+  "sequence": 42,
+  "mcu_uptime_ms": 720000,
+  "received_at": "2026-12-19T12:34:56.000Z",
+  "deployment_mode": "portable",
+  "data": {
+    "valid": true,
+    "latitude_deg": 0.005,
+    "longitude_deg": 0.006,
+    "altitude_m": 25.5,
+    "satellites": 8,
+    "fix_quality": 1,
+    "hdop": 0.9,
+    "fix_at": "2026-12-19T12:34:46.000Z",
+    "fix_time_source": "receiver",
+    "fix_age_s": 10
+  }
+}

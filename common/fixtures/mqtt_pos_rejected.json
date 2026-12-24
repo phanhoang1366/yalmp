@@ -1,0 +1,23 @@
+[
+  {"name":"invalid flag","override":{"valid":false}},
+  {"name":"integer validity","override":{"valid":1}},
+  {"name":"north of pole","override":{"latitude_deg":91}},
+  {"name":"longitude outside range","override":{"longitude_deg":-181}},
+  {"name":"boolean coordinate","override":{"latitude_deg":false}},
+  {"name":"missing longitude","override":{"longitude_deg":null}},
+  {"name":"negative accuracy","override":{"horizontal_accuracy_m":-1}},
+  {"name":"string altitude","override":{"altitude_m":"22"}},
+  {"name":"negative HDOP","override":{"hdop":-0.1}},
+  {"name":"boolean HDOP","override":{"hdop":true}},
+  {"name":"fractional satellites","override":{"satellites":1.5}},
+  {"name":"too many satellites","override":{"satellites":256}},
+  {"name":"no navigation fix","override":{"fix_quality":0}},
+  {"name":"quality not integer","override":{"fix_quality":"1"}},
+  {"name":"negative age","override":{"fix_age_s":-1}},
+  {"name":"age unknown","override":{"fix_age_s":null}},
+  {"name":"missing trusted UTC","override":{"fix_at":null}},
+  {"name":"missing estimate","override":{"fix_time_source":"estimated","fix_at":null}},
+  {"name":"unknown provenance","override":{"fix_time_source":"arrival"}},
+  {"name":"bad UTC","override":{"fix_at":"2026-12-19T12:34:46+00:00"}},
+  {"name":"future relative to envelope","override":{"fix_at":"2026-12-19T12:35:03Z"}}
+]

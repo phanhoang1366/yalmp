@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "node_id": "field-unit",
+  "source": "esp32",
+  "session_id": "session-1",
+  "sequence": 6,
+  "source_uptime_ms": 321000,
+  "measured_at": "2026-12-19T12:34:56.000Z",
+  "deployment_mode": "stationary",
+  "message_type": "HB",
+  "data": {
+    "free_heap_bytes": 16384,
+    "uart_tx_error": false,
+    "flags": 0
+  }
+}

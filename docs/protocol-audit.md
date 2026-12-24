@@ -2,6 +2,12 @@
 
 The [MQTT contract](../common/mqtt-v1.md) describes current traffic. This audit records the original Phase C.0 observations and subsequent protocol decisions.
 
+## Position and envelope audit before the v1 freeze
+
+Go rejected every gateway POS and required the direct fix time to equal the envelope time. The Python subscriber admitted gateway POS without equivalent checks. iOS and Android currently send the fix as measured_at, with fix_age_s measured at acceptance. Subtracting that age from the fix time would count it twice. Both consumers now apply the shared coordinate, validity, time and quality checks.
+
+The current SSP encoder and landslided measurement path carry MOT, ENV and HB only. A gateway POS example specifies the MQTT handoff for Phase B.8. It does not assign a serial frame format or establish hardware support. Preserve the MCU tick separately from UTC. A gateway session describes transport and cannot identify the publisher platform. HB flags describe device diagnostics and are usable directly too. Only the explicitly named landslided implementation has a reserved family binding. See the [compatibility matrix and GPS rules](../common/mqtt-v1.md).
+
 ## Pre-release revision before the v1 freeze
 
 The deployed gateway omitted `source` in three paths, the measurement serializer (including HB), the timer HEALTH builder and the shared control identity (including the will). Swift declared it on metadata only. The earlier Go decoder guessed iOS for every direct measurement. The Android serializer already includes its family in the common envelope. ESP32 integration is specified by fixtures pending device verification.
@@ -15,7 +21,7 @@ This revision requires explicit publisher identity throughout JSON v1. Retained 
 | The [UART proposal](../uart_implement.md) shows MOT flags 1 and ENV mask 7 with nonzero soil. | Bit 4 by value is required for valid motion. Mask 7 excludes soil. The current [encoder](../Core/Src/ssp.c) zeroes invalid channels and the [gateway](../landslided/landslided/models.py) emits null. Use the [tested vectors](../common/fixtures/ssp_v1.json). Direct publishers can report position with consent. |
 | The [gateway guide](../landslided/readme.md) still says Phase A. [Shipped configuration](../landslided/config.toml) enables persistent delivery. | Expect both live and durable envelopes. A deployment that omits storage can send MOT and ENV without record IDs. |
 | The [iOS guide](../iosnode/README.md) opens with foreground monitoring. | Foreground is the default. Background operation is optional and can be interrupted. Treat missing windows as unknown. |
-| Three diagnostic shapes share one suffix. | Dispatch by message type and envelope fields. HB has a sequence and top-level health, gateway timer HEALTH has no sequence or data, and direct HEALTH has sequenced data. |
+| Three diagnostic shapes share one suffix. | Dispatch by message type and envelope fields. HB has a sequence and, on gateway envelopes, top-level health, gateway timer HEALTH has no sequence or data, and direct HEALTH has sequenced data. |
 | ENV channels and MOT validity differ by publisher. | Preserve sparse pressure-only ENV, per-channel nulls on the gateway, valid phone acceleration without angles, and invalid windows with a remembered vibration state. Never fill missing values with zero. |
 
 ## Node discovery and freshness
@@ -30,7 +36,7 @@ Gateway capabilities describe configured paths. Phone capabilities reflect runti
 
 | Input | Proposed idempotency rule |
 |---|---|
-| Durable gateway MOT or ENV | Unique on (node_id, record_id) when present. Retain the session and sequence too. |
+| Durable gateway MOT, ENV or POS | Unique on (node_id, record_id) when present. Retain the session and sequence too. |
 | Other sequenced messages | Unique on (node_id, session_id, sequence) within one counter cycle. Include a wrap epoch if retaining multiple cycles. |
 | Gateway timer HEALTH | Store as a snapshot with a local receipt ID. Exact repeats may be coalesced by semantic payload including reported_at. No guaranteed source ID exists. |
 | Metadata and status | Maintain latest observed state. Repeated announcements are expected. |
@@ -48,7 +54,7 @@ The [gateway worker](../landslided/landslided/delivery.py) can resend after a cr
 Store consumer UTC receipt time independently, as the reference subscriber does with observed_at. Keep raw source time, time basis and uptime alongside it.
 
 - Use iOS measured_at for history. It represents the motion window end, pressure sample, location fix or diagnostic time. Check wall-clock jumps against uptime within a session. For POS use fix_at for current age. The transmitted fix_age_s describes acceptance.
-- Use gateway received_at as an approximation for history. Several records from one serial poll can share it. MCU uptime identifies a relative capture tick, including repeated snapshots. ENV combines channels with different sampling times. Timer HEALTH uses reported_at. Exact UTC acquisition time cannot be recovered.
+- Use trusted or explicitly estimated fix_at for POS across both envelopes. Use gateway received_at as an approximation for other measurement history. Several records from one serial poll can share it. MCU uptime identifies a relative capture tick, including repeated snapshots. ENV combines channels with different sampling times. Timer HEALTH uses reported_at. Exact UTC acquisition time cannot be recovered.
 - The [storage clock](../landslided/landslided/storage.py) uses a boot-local sync marker and checks for clock steps. Untrusted records escape age-based expiry. The diagnostics clock_trusted value describes a snapshot and cannot establish trust for an individual historical record. Seven days is not a hard replay limit.
 
 Keep late rows in history. Flag suspect dates and use receipt time as a labeled fallback when needed. Advance latest valid values only on demonstrably newer captures. A repeated capture, backlog or future-dated sample must not restore freshness. Use live diagnostics to corroborate session and recency. Leave current state unknown when ordering is ambiguous.
