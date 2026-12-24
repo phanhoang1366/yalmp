@@ -10,6 +10,13 @@ All entries below require real measurements. Record board markings, bridge model
 - [ ] Wet the MH-RD plate and then the soil probe separately. Compare raw counts and available pin mV with an external meter. Check saturation and noise with Wi-Fi active. Do not immerse probe electronics.
 - [ ] Disable each sensor and then all three. Verify metadata, omitted channels and absence of ENV when all are disabled. Restore defaults and check the next boot.
 
+## One-hour ADC comparison
+
+1. Save the previous hour of raw ENV history. Use **Update application** to install 0.7.1 and reconnect with the updated provisioner. Keep the same probes, wiring, power, placement, moisture, Wi-Fi activity and ENV interval.
+2. Leave the board idle for an hour. Keep **Diagnostics** visible and record just the ADC table and sample age with a clock, or poll USB `sensor_read` once per second from a separate serial tool with the browser disconnected. Count each batch once when sample age resets. Keep captures private.
+3. Pick a dip threshold from the baseline and use it for both hours. Compare the soil median, minimum, fraction of readings below that threshold, gaps and errors. Check ENV cadence (about 720 observations per hour at five seconds).
+4. Compare the new batch spreads with nearby batches. If only the minimum falls below the threshold, one to four conversions crossed it. If the median falls below, at least five crossed it. If the maximum falls below, all nine crossed it. These patterns cannot identify the cause. Rain pinned at 4095 with zero spread can hide variation above the ADC range.
+
 ## Browser and storage
 
 - [ ] Install on an unconfigured N16R8 using Chrome and Edge. Try automatic and manual bootloader entry. Check unsupported browser, busy port, USB unplug and reconnect.

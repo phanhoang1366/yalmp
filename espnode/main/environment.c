@@ -7,6 +7,8 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 
+#define ADC_SAMPLE_INTERVAL_MS 10
+
 static QueueHandle_t snapshot, received;
 static rmt_channel_handle_t rx;
 static rmt_symbol_word_t pulses[48];
@@ -84,24 +86,18 @@ static input_t input(int pin) {
 }
 
 static void read_analog(input_t in, analog_t *a) {
-    a->valid = false;
-    a->mv = -1;
-    int sorted[9];
-    for (int i = 0; i < 9; i++) {
-        int n;
-        if (!in.ready || adc_oneshot_read(adc, in.channel, &n) != ESP_OK) {
+    const TickType_t gap = pdMS_TO_TICKS(ADC_SAMPLE_INTERVAL_MS);
+    *a = (analog_t){.mv = -1, .errors = a->errors};
+    int samples[ADC_BATCH_SIZE];
+    for (int i = 0; i < ADC_BATCH_SIZE; i++) {
+        if (i > 0)
+            vTaskDelay(gap ? gap : 1);
+        if (!in.ready || adc_oneshot_read(adc, in.channel, &samples[i]) != ESP_OK) {
             a->errors++;
             return;
         }
-        int j = i;
-        while (j && sorted[j - 1] > n) {
-            sorted[j] = sorted[j - 1];
-            --j;
-        }
-        sorted[j] = n;
     }
-    a->raw = sorted[4];
-    a->valid = true;
+    summarize_adc(a, samples);
     int mv;
     if (in.calibration && adc_cali_raw_to_voltage(in.calibration, a->raw, &mv) == ESP_OK)
         a->mv = mv;

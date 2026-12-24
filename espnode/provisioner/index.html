@@ -84,6 +84,22 @@
             <h2>Diagnostics</h2>
             <p id="sample"></p>
             <dl id="readings"></dl>
+            <table
+              id="adc"
+              hidden
+              aria-label="Latest nine ADC conversions per sensor"
+            >
+              <thead>
+                <tr>
+                  <th scope="col">ADC counts</th>
+                  <th scope="col">Min</th>
+                  <th scope="col">Median</th>
+                  <th scope="col">Max</th>
+                  <th scope="col">Spread</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
             <details>
               <summary>Connection and acquisition counters</summary>
               <dl id="counters"></dl>

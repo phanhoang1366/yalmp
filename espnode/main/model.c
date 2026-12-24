@@ -31,6 +31,23 @@ dht_result_t decode_dht(const uint16_t *high, size_t n, sample_t *s) {
     return DHT_OK;
 }
 
+// Sort a complete batch in place. Only the median goes to calibration and ENV.
+void summarize_adc(analog_t *a, int samples[ADC_BATCH_SIZE]) {
+    for (int i = 1; i < ADC_BATCH_SIZE; i++) {
+        int n = samples[i];
+        int j = i;
+        while (j && samples[j - 1] > n) {
+            samples[j] = samples[j - 1];
+            --j;
+        }
+        samples[j] = n;
+    }
+    a->min = samples[0];
+    a->raw = samples[ADC_BATCH_SIZE / 2];
+    a->max = samples[ADC_BATCH_SIZE - 1];
+    a->valid = true;
+}
+
 // 1 complete line, -1 rejected line, 0 incomplete. Discard through LF on overflow.
 int frame_push(frame_t *f, char c) {
     if (c == '\n') {
