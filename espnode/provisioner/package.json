@@ -1,0 +1,20 @@
+{
+  "name": "slopewatch-provisioner",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build --base=./",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "dependencies": {
+    "esptool-js": "0.7.1"
+  },
+  "devDependencies": {
+    "@types/w3c-web-serial": "1.0.8",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}
