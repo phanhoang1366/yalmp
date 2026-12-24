@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self'; form-action 'none'; object-src 'none'; base-uri 'none'"
+    />
+    <title>SlopeWatch · ESP32 setup</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap row">
+        <h1><strong>SlopeWatch</strong> ESP32 setup</h1>
+        <button id="connect" class="primary" disabled>Connect USB</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <p role="status" id="message">Opening setup…</p>
+      <noscript>Enable JavaScript to access the USB serial port.</noscript>
+      <div class="columns">
+        <div>
+          <section>
+            <h2>Device</h2>
+            <p id="mode" hidden></p>
+            <p id="hint">
+              Connect the ESP32-S3 to the port marked UART using a USB data
+              cable. Close other serial monitors before selecting the port.
+            </p>
+            <dl id="device"></dl>
+            <button id="retry" hidden>Read device again</button>
+          </section>
+          <section id="firmware">
+            <h2>Firmware</h2>
+            <p id="release">Checking for firmware…</p>
+            <dl id="build"></dl>
+            <div class="row">
+              <button id="check" disabled>Check board for installation</button>
+              <button id="cancel" hidden>Exit bootloader</button>
+            </div>
+            <p id="layout" hidden></p>
+            <div class="row">
+              <button id="update" hidden class="primary">
+                Update application
+              </button>
+              <button id="factory" hidden class="danger">
+                Factory install…
+              </button>
+            </div>
+            <progress
+              hidden
+              id="progress"
+              aria-label="Flash progress"
+              max="100"
+            ></progress>
+            <details>
+              <summary>Local firmware</summary>
+              <label
+                >Select manifest.json and its app.bin or factory.bin
+                <input id="files" type="file" multiple accept=".json,.bin"
+              /></label>
+              <button id="hosted">Use hosted release</button>
+            </details>
+            <details>
+              <summary>BOOT and RESET help</summary>
+              <p>
+                To edit saved settings, hold BOOT for three seconds while the
+                firmware is running, then release it.
+              </p>
+              <p>
+                For manual flashing, hold BOOT, tap RESET (EN), then release
+                BOOT. Check the board again. Tap RESET after installation if it
+                does not restart.
+              </p>
+            </details>
+          </section>
+        </div>
+        <div id="workspace" hidden>
+          <section id="diagnostics">
+            <h2>Diagnostics</h2>
+            <p id="sample"></p>
+            <dl id="readings"></dl>
+            <details>
+              <summary>Connection and acquisition counters</summary>
+              <dl id="counters"></dl>
+            </details>
+            <details>
+              <summary>Serial monitor</summary>
+              <div class="row">
+                <button id="pause">Pause</button
+                ><button id="clear">Clear</button>
+              </div>
+              <pre id="monitor" tabindex="0"></pre>
+            </details>
+          </section>
+          <section>
+            <h2>Settings</h2>
+            <p id="lock"></p>
+            <form autocomplete="off" id="settings" hidden>
+              <fieldset disabled id="fields">
+                <label
+                  >Node ID<input
+                    name="node_id"
+                    required
+                    pattern="[A-Za-z0-9_.\-]{1,64}"
+                    maxlength="64"
+                /></label>
+                <h3>Wi-Fi</h3>
+                <div class="grid">
+                  <label
+                    >Network name (SSID)<input
+                      name="ssid"
+                      maxlength="32"
+                      required
+                  /></label>
+                  <label
+                    >Password<input
+                      name="wifi_password"
+                      type="password"
+                      autocomplete="new-password"
+                      minlength="8"
+                      maxlength="63"
+                  /></label>
+                </div>
+                <h3>MQTT</h3>
+                <div class="grid">
+                  <label
+                    >Broker hostname<input
+                      name="host"
+                      required
+                      maxlength="253"
+                      pattern="[A-Za-z0-9.\-]+"
+                  /></label>
+                  <label
+                    >TLS port<input
+                      name="port"
+                      type="number"
+                      min="1"
+                      max="65535"
+                      required
+                  /></label>
+                  <label
+                    >Username<input name="username" maxlength="80" required
+                  /></label>
+                  <label
+                    >Password<input
+                      name="mqtt_password"
+                      type="password"
+                      autocomplete="new-password"
+                      maxlength="128"
+                  /></label>
+                </div>
+                <label
+                  >Topic prefix<input name="prefix" required maxlength="96"
+                /></label>
+                <h3>Sensors</h3>
+                <div id="pins"></div>
+                <details>
+                  <summary>Intervals and buffering</summary>
+                  <div class="grid">
+                    <label
+                      >Environment (s)<input
+                        name="env_s"
+                        type="number"
+                        min="2"
+                        max="3600"
+                        required
+                    /></label>
+                    <label
+                      >Health (s)<input
+                        name="health_s"
+                        type="number"
+                        min="5"
+                        max="3600"
+                        required
+                    /></label>
+                    <label
+                      >Queued samples<input
+                        name="capacity"
+                        type="number"
+                        min="1"
+                        max="64"
+                        required
+                    /></label>
+                    <label
+                      >Maximum age (s)<input
+                        name="max_age_s"
+                        type="number"
+                        min="15"
+                        max="86400"
+                        required
+                    /></label>
+                  </div>
+                  <p>
+                    Match the intervals to the server’s SW_INTERVALS setting.
+                  </p>
+                </details>
+                <div class="row">
+                  <button class="primary">Save and reboot</button>
+                  <button id="reload" type="button">Read settings</button>
+                  <button id="reboot" type="button">Reboot</button>
+                  <button class="danger" id="eraseSettings" type="button">
+                    Factory reset…
+                  </button>
+                </div>
+              </fieldset>
+            </form>
+          </section>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

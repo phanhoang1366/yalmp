@@ -1,0 +1,6 @@
+/sdkconfig
+/sdkconfig.old
+/managed_components/
+/provisioner/node_modules/
+/provisioner/dist/
+__pycache__/

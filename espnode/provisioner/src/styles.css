@@ -1,0 +1,253 @@
+:root {
+  color-scheme: light dark;
+  --ink: #192831;
+  --muted: #485f6a;
+  --line: #cdd7dc;
+  --paper: #fff;
+  --tint: #f1f5f7;
+  --accent: #006557;
+  --warn: #a23c09;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--accent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e6edef;
+    --muted: #b1c3cb;
+    --line: #3b4c55;
+    --paper: #121b21;
+    --tint: #1c2931;
+    --accent: #68dac2;
+    --warn: #ffae77;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body,
+fieldset,
+h1,
+h2,
+p,
+dl {
+  margin: 0;
+}
+.wrap {
+  max-width: 1080px;
+  width: 92%;
+  margin: auto;
+}
+header {
+  border-bottom: 1px solid var(--line);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+header .row {
+  justify-content: space-between;
+  padding: 1rem 0;
+}
+h1 {
+  font-size: 1.18rem;
+  font-weight: 500;
+}
+strong {
+  color: var(--accent);
+  margin-right: 0.55em;
+}
+h2 {
+  font-size: 1.16rem;
+  margin-bottom: 0.7rem;
+}
+h3 {
+  font-size: 1rem;
+  margin: 1rem 0 0.4rem;
+}
+p,
+label {
+  color: var(--muted);
+}
+p {
+  margin-bottom: 0.65rem;
+}
+#message {
+  background: var(--tint);
+  padding: 0.7rem 1rem;
+  margin: 1.2rem 0;
+  color: var(--ink);
+  border-left: 3px solid var(--accent);
+}
+#message.error {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+  gap: 5%;
+}
+.columns:has(#workspace[hidden]) > div:first-child {
+  display: contents;
+}
+section {
+  padding: 0 0 1.3rem;
+  min-width: 0;
+}
+section + section {
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--line);
+}
+.columns:has(#workspace[hidden]) section {
+  padding-top: 0;
+  border: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+  font-size: 0.93rem;
+  color: var(--ink);
+  border: 1px solid var(--muted);
+  background: var(--paper);
+  padding: 0.38rem 0.65rem;
+  border-radius: 4px;
+}
+button,
+summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+button:hover:enabled {
+  background: var(--tint);
+}
+button.primary {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: var(--accent);
+}
+button.primary:hover:enabled {
+  background: var(--ink);
+}
+button.danger {
+  color: var(--warn);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.row:not(header .row),
+details,
+progress,
+#layout {
+  margin-top: 0.85rem;
+}
+summary {
+  color: var(--accent);
+}
+details[open] summary {
+  margin-bottom: 0.65rem;
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(8em, auto) minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+#counters {
+  font-size: 0.92rem;
+}
+pre {
+  background: var(--tint);
+  padding: 0.6rem;
+  max-height: 12rem;
+  overflow: auto;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+}
+fieldset {
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+label {
+  display: block;
+  font-size: 0.91rem;
+  margin-bottom: 0.55rem;
+}
+input:not([type="checkbox"]),
+progress {
+  width: 100%;
+  display: block;
+  margin-top: 0.2rem;
+}
+input[type="checkbox"] {
+  margin: 0 0.6em 0 0;
+  width: 1rem;
+  height: 1rem;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1rem;
+}
+#pins .row {
+  justify-content: space-between;
+  margin-top: 0.3rem;
+}
+#pins label {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+select {
+  margin-left: 0.5rem;
+}
+@media (max-width: 780px) {
+  .columns {
+    display: block;
+  }
+  .columns:has(#workspace[hidden]) section + section,
+  #workspace section:first-child {
+    border-top: 1px solid var(--line);
+    padding-top: 1rem;
+  }
+  .columns:has(#workspace[hidden]) > div:first-child {
+    display: block;
+  }
+}
+@media (max-width: 470px) {
+  .grid {
+    display: block;
+  }
+  h1 {
+    font-size: 1rem;
+  }
+  header .row {
+    gap: 0.35rem;
+  }
+  button {
+    font-size: 0.88rem;
+  }
+}

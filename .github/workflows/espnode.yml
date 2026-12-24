@@ -1,0 +1,85 @@
+name: SlopeWatch ESP32-S3
+
+on:
+  push:
+    paths:
+      - espnode/**
+      - common/**
+      - .github/workflows/espnode.yml
+  pull_request:
+    paths:
+      - espnode/**
+      - common/**
+      - .github/workflows/espnode.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.0
+          cache: npm
+          cache-dependency-path: espnode/provisioner/package-lock.json
+      - name: Shared contract checks
+        run: |
+          python3 -B common/mqtt_subscriber.py --fixtures
+          python3 -B -m unittest discover -s common/tests -v
+      - name: Build and test ESP32-S3 firmware
+        run: |
+          mkdir -p espnode/build
+          docker run --rm -v "$PWD:/project" -w /project/espnode \
+            -e IDF_TARGET=esp32s3 -e GITHUB_SHA espressif/idf:v5.5.7 \
+            bash -ec 'python -B test/check.py && idf.py build && idf.py size'
+      - name: Build browser utility
+        working-directory: espnode/provisioner
+        run: |
+          npm ci
+          npm run build
+          du -sb dist
+      - name: Assemble and test distribution
+        working-directory: espnode
+        run: |
+          python3 tools/bundle.py build provisioner/dist build/pages "$GITHUB_SHA"
+          (cd "build/pages/firmware/$GITHUB_SHA" && sha256sum -c SHA256SUMS)
+          cd provisioner
+          FIRMWARE_DIR=../build/pages/firmware npm test
+          node test/browser.mjs ../build/pages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlopeWatch-ESP32
+          path: |
+            espnode/build/pages/
+            espnode/README.md
+            espnode/docs/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          path: espnode/build/pages
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v4
