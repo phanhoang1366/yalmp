@@ -6,6 +6,16 @@ import { local } from "./time";
 import { Geography, type Provider } from "./geography";
 import { diagnostics, duration } from "./diagnostics";
 export type Reading = {
+  soil?: {
+    filtered: number | null;
+    quality: "good" | "insufficient" | "noisy" | "stale" | "invalid";
+    samples: number;
+    required: number;
+    span_ms: number;
+    period_ms: number;
+    disturbances: number;
+    swing_counts: number;
+  };
   derived?: Record<
     string,
     {
@@ -80,7 +90,8 @@ const fields: Record<string, [string, string, string, string, number]> = {
   ],
   rain_state: ["ENV", "surface_wetness", "Rain plate", "Dry/Wet", 0],
   rain_raw: ["ENV", "surface_wetness", "Rain plate ADC", "counts", 0],
-  soil_raw: ["ENV", "soil_moisture", "Soil ADC", "counts", 0],
+  soil_raw: ["ENV", "soil_moisture", "Soil ADC — raw", "counts", 0],
+  soil_filtered: ["ENV", "soil_moisture", "Soil ADC — filtered", "counts", 0],
   pressure_hpa: ["ENV", "pressure", "Pressure", "hPa", 2],
   light_lux: ["ENV", "ambient_light", "Ambient light", "lx", 1],
   latitude_deg: ["POS", "location", "Latitude", "°", 5],
@@ -192,12 +203,17 @@ let nodes: Station[] = [],
 const rawKey = (key: string) =>
   key === "rain_state"
     ? "rain_raw"
-    : key === "soil_relative_percent"
+    : key === "soil_relative_percent" || key === "soil_filtered"
       ? "soil_raw"
       : key;
 const available = (n: Station) =>
   Object.keys(fields).filter((k) => {
     const [kind, cap] = fields[k];
+    if (k === "soil_filtered")
+      return (
+        n.meta?.capabilities?.[cap] ??
+        (!!n.latest.ENV?.soil || "soil_raw" in n.last_valid)
+      );
     if (rawKey(k) !== k)
       return (
         !!n.latest.ENV?.derived?.[k] && n.meta?.capabilities?.[cap] !== false
@@ -214,6 +230,8 @@ const available = (n: Station) =>
     );
   });
 function readingValue(r: Reading | undefined, k: string) {
+  if (k === "soil_filtered" || k === "soil_relative_percent")
+    return r?.soil?.filtered;
   const key = rawKey(k);
   return r?.fields?.[key] ? r.fields[key].value : r?.data[key];
 }
@@ -221,6 +239,18 @@ function value(n: Station, k: string) {
   const [kind, , , unit, precision] = fields[k],
     r = n.latest[kind],
     v = readingValue(r, k);
+  const signal = r?.soil;
+  if (
+    (k === "soil_filtered" || k === "soil_relative_percent") &&
+    signal &&
+    signal.filtered == null
+  ) {
+    if (signal.quality === "insufficient")
+      return (
+        warn("Insufficient") + " · " + signal.samples + "/" + signal.required
+      );
+    return warn(signal.quality === "invalid" ? "Invalid" : "Stale");
+  }
   const result = r?.derived?.[k];
   if (result && typeof v === "number") {
     const value = result.value;
@@ -270,7 +300,8 @@ function summary(n: Station, kind: string) {
       (k) =>
         !(
           (k === "rain_raw" && all.includes("rain_state")) ||
-          (k === "soil_raw" && all.includes("soil_relative_percent"))
+          (k === "soil_raw" && all.includes("soil_filtered")) ||
+          (k === "soil_filtered" && all.includes("soil_relative_percent"))
         ),
     )
     .filter(
@@ -290,6 +321,14 @@ function summary(n: Station, kind: string) {
       fields[k][2] +
       " " +
       value(n, k) +
+      (rawKey(k) === "soil_raw" && r?.soil?.quality === "noisy"
+        ? " " + warn("Noisy")
+        : "") +
+      (rawKey(k) === "soil_raw" &&
+      r?.soil?.quality === "insufficient" &&
+      r.soil.filtered != null
+        ? " " + warn("Sparse")
+        : "") +
       (r?.field_stale?.[rawKey(k)] &&
       !r.stale &&
       typeof readingValue(r, k) === "number"
@@ -474,23 +513,26 @@ function render() {
     geography.details(n);
     renderSites(el("assessment"), n ? sites : undefined, n?.node);
     const keys = n ? available(n) : [];
-    detailChart.update(
-      n ? [n] : [],
-      keys
-        .map<[string, string, string, number]>((k) => [
-          k,
-          fields[k][2] + (fields[k][3] ? " (" + fields[k][3] + ")" : ""),
-          fields[k][3],
-          fields[k][4],
-        ])
-        .concat(
-          n && sites?.assessments[n.node] && keys.includes("peak_g")
-            ? [inclination]
-            : [],
-        ),
-      stats.now,
-      failed,
-    );
+    const historyFields: [string, string, string, number][] = [];
+    for (const k of keys) {
+      const [, , title, unit, precision] = fields[k];
+      historyFields.push([
+        k,
+        title + (unit ? " (" + unit + ")" : ""),
+        unit,
+        precision,
+      ]);
+      if (k === "soil_filtered")
+        historyFields.push([
+          "soil_compare",
+          "Soil ADC — raw + filtered (counts)",
+          "counts",
+          0,
+        ]);
+    }
+    if (n && sites?.assessments[n.node] && keys.includes("peak_g"))
+      historyFields.push(inclination);
+    detailChart.update(n ? [n] : [], historyFields, stats.now, failed);
     if (!n) {
       el("current").textContent = "No nodes have reported.";
       el("diagnostics").replaceChildren();
@@ -514,7 +556,12 @@ function render() {
             at = kind === "ENV" ? r?.fields?.[rawKey(k)]?.at : r?.at;
           return [
             title,
-            value(n, k),
+            value(n, k) +
+              (k === "soil_filtered" && r?.soil
+                ? "<small>Signal quality · " +
+                  label(r.soil.quality) +
+                  "</small>"
+                : ""),
             typeof readingValue(r, k) === "number"
               ? state(n, kind, k)
               : at

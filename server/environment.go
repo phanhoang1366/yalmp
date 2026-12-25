@@ -12,6 +12,7 @@ type envPoint struct {
 	soil, rain *calibration.Profile
 	moisture   float64
 	soilOK     bool
+	quality    string
 	plate      calibration.State
 }
 type envSeries struct {
@@ -19,6 +20,7 @@ type envSeries struct {
 	points []envPoint
 	high   int64
 	plate  calibration.Plate
+	filter soilFilter
 }
 
 // A cursor on the SQLite row id also sees late arrivals. Rebuild in source
@@ -55,36 +57,48 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 		if e != nil {
 			return nil, e
 		}
-		x = &envSeries{plate: d.plate, since: since}
+		x = &envSeries{plate: d.plate, since: since, filter: a.intervals[node].soilFilter(true, since)}
+		if e = a.soilRows(ctx, tx, node, &x.filter, from, from, nil); e != nil {
+			return nil, e
+		}
 	}
 	if from <= end {
-		rows, e := tx.QueryContext(ctx, `SELECT at,soil_raw,rain_raw,json_type(data,'$.soil_raw') IS NOT NULL,json_type(data,'$.rain_raw') IS NOT NULL FROM readings WHERE node=? AND kind='ENV' AND suspect=0 AND repeated=0 AND at BETWEEN ? AND ? ORDER BY at,extended,id`, node, from, end)
+		rows, e := tx.QueryContext(ctx, `SELECT `+soilColumns+","+soilLate+`,
+			rain_raw,json_type(data,'$.soil_raw') IS NOT NULL,json_type(data,'$.rain_raw') IS NOT NULL
+			FROM readings r WHERE node=? AND kind='ENV' AND suspect=0 AND repeated=0
+			AND at BETWEEN ? AND ? ORDER BY at,extended,id`, x.filter.step, node, from, end)
 		if e != nil {
 			return nil, e
 		}
 		defer rows.Close()
 		plate := x.plate
+		filter := x.filter
+		filter.turns = slices.Clone(filter.turns)
 		points := x.points
 		for rows.Next() {
 			var p envPoint
-			var soil, rain *int
+			var soil soilReading
+			var rain *int
 			var hasSoil, hasRain bool
-			if e = rows.Scan(&p.at, &soil, &rain, &hasSoil, &hasRain); e != nil {
+			if e = soil.scan(rows, &rain, &hasSoil, &hasRain); e != nil {
 				return nil, e
 			}
 			if !hasSoil && !hasRain {
 				continue
 			}
+			p.at = soil.at
 			if hasSoil {
 				p.soil = a.profiles.At(node, "soil", p.at)
+				signal := filter.observe(soil, p.soil)
+				p.quality = signal.Quality
+				if p.soil != nil && signal.Quality == "good" {
+					p.moisture = p.soil.RelativeSoil(*signal.Filtered)
+					p.soilOK = true
+				}
 			}
 			if hasRain {
 				p.rain = a.profiles.At(node, "rain", p.at)
 				p.plate = plate.Observe(p.rain, p.at, rain)
-			}
-			if soil != nil && p.soil != nil {
-				p.moisture = p.soil.RelativeSoil(*soil)
-				p.soilOK = true
 			}
 			points = append(points, p)
 		}
@@ -93,6 +107,7 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 		}
 		x.points = points
 		x.plate = plate
+		x.filter = filter
 	}
 	for len(x.points) > 0 && x.points[0].at < oldest {
 		x.points = x.points[1:]
@@ -224,10 +239,12 @@ func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object) (
 		}
 		last := points[len(points)-1]
 		if sensor == "soil" {
-			if last.soilOK {
-				v["state"] = "available"
-				v["percent"] = last.moisture
+			v["state"] = last.quality
+			if !last.soilOK {
+				continue
 			}
+			v["state"] = "available"
+			v["percent"] = last.moisture
 			for key, sec := range map[string]int64{"10m": 600, "1h": 3600, "6h": 21600} {
 				v[key] = envWindow(points, sec, step, a.inventory.Settings.Minimum, true)
 			}

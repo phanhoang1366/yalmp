@@ -235,6 +235,20 @@ dt {
 .rms {
   stroke: var(--ink);
 }
+.plot .soilRaw {
+  stroke: var(--muted);
+  stroke-width: 1.25;
+}
+.plot .soilFiltered {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+.legend .soilRaw {
+  color: var(--muted);
+}
+.legend .soilFiltered {
+  color: var(--accent);
+}
 .rmsLabel,
 .vibrationLabel {
   color: var(--ink);
@@ -394,6 +408,11 @@ legend {
 }
 
 @media (max-width: 760px) {
+  .measurement {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
   #management label {
     display: grid;
     grid-template-columns: 5rem minmax(0, 1fr);

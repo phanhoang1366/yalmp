@@ -48,6 +48,8 @@ Vite proxies API requests to 127.0.0.1:8080. To inspect the embedded build use `
 
 ## Environmental calibration
 
+[Soil conditioning and measurement quality](soil.md) covers the five-observation median, current assessment eligibility, paired history, CSV, provisional noise thresholds and the physical check for esp32-01 and duo-s-01. Filtering runs with or without a calibration profile. Only an eligible filtered reading can contribute to a calibrated soil feature.
+
 [Enable provisional soil and rain profiles](calibration.md) by setting SW_CALIBRATION to a JSON file on the server. Calibration is optional. Raw 12-bit ADC readings remain authoritative. The [example](deploy/calibration.example.json) applies only to duo-s-01 and includes all its retained history. Review hardware identity and start times before enabling it.
 
 ## Compare observations
@@ -109,7 +111,7 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 | `nodes?after=ID` | Up to 100 nodes sorted by exact ID, exclusive cursor. Includes metadata and capabilities, status and observation times, last non-control receipt, diagnostic state, last_valid times and latest by kind with source stamp, basis, session, sequence, data and stale flag. Dashboard reads up to 1,000 nodes. |
 | `track?node=ID&from=MS&to=MS` | Portable positions only, [from,to), at most seven days. Each point contains at, lat, lon, session and break. At most 1,001 paired fixes, retaining the last fix per epoch-aligned bucket. Optional width in ms must be at least ceil(span/1000) and at most seven days. A break starts a new segment. |
 | `events` | Last 50 observed motion counter changes across nodes, newest first, with peak and counts |
-| `history` and `export.csv` with `field=soil_relative_percent` or `field=rain_state` | Derived ENV readings using the profile effective at the source time. See [calibrated fields, timeline and CSV columns](calibration.md#api-and-csv). |
+| `history` and `export.csv` with `field=soil_filtered`, `field=soil_relative_percent` or `field=rain_state` | Filtered ADC counts require no profile. Percentages and plate states use the profile effective at observation time. Use `field=soil_raw&pairs=1` on history for the [paired chart](soil.md#api-chart-and-historical-reproducibility). See [calibrated fields, timeline and CSV columns](calibration.md#api-and-csv). |
 | `history?node=ID&field=peak_g&from=MS&to=MS` | One channel over [from,to), at most seven days. Up to 501 nonempty epoch-aligned buckets. Optional width in ms must be at least ceil(span/500) and at most seven days. Each bucket has start at, last observation end, low/high, missing and suspect counts, impacts and vibrations. Null extrema mean no valid value. |
 | `export.csv?node=ID&field=peak_g&from=MS&to=MS` | Same bounds, up to 650,000 unbucketed transmissions, including repeats. Empty cells preserve missing values. Treat identifiers and sequences as text when importing. |
 

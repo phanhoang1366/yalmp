@@ -128,6 +128,16 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 				delete(env, key)
 			}
 		}
+		if expected["soil"] && env["soil"] == nil {
+			if env == nil {
+				env = object{}
+			}
+			state := "insufficient"
+			if observed["soil_raw"] != 0 {
+				state = "stale"
+			}
+			env["soil"] = object{"state": state, "profile": a.profiles.At(n.ID, "soil", t)}
+		}
 	}
 	stationary := motionCap && m["state"] != "portable"
 	eligible := stationary || len(expected) > 0

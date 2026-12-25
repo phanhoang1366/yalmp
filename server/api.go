@@ -123,7 +123,7 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 			n["source"] = ""
 		}
 		delete(n, "source_inferred")
-		m, _, err := maintenanceAt(ctx, tx, str(n["node"]), t)
+		m, cut, err := maintenanceAt(ctx, tx, str(n["node"]), t)
 		if err != nil {
 			reply(w, nil, err)
 			return
@@ -146,7 +146,8 @@ func (a *app) nodes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if latest["ENV"] != nil {
-			if e = a.calibrateLatest(ctx, tx, str(n["node"]), latest["ENV"]); e != nil {
+			_, member := a.inventory.find(str(n["node"]))
+			if e = a.calibrateLatest(ctx, tx, str(n["node"]), latest["ENV"], max(cut, member.since), last); e != nil {
 				reply(w, nil, e)
 				return
 			}
@@ -172,21 +173,23 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "light_lux": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "satellites": "POS", "hdop": "POS", "fix_quality": "POS", "battery_pct": "HEALTH"}
 
 type bucket struct {
-	Steps       []step   `json:"steps,omitempty"`
-	Version     int      `json:"profile_version,omitempty"`
-	Outside     bool     `json:"out_of_range,omitempty"`
-	LowAt       *int64   `json:"low_at,omitempty"`
-	HighAt      *int64   `json:"high_at,omitempty"`
-	ImpactAt    *int64   `json:"impact_at,omitempty"`
-	VibrationAt *int64   `json:"vibration_at,omitempty"`
-	At          int64    `json:"at"`
-	End         int64    `json:"end"`
-	Low         *float64 `json:"low"`
-	High        *float64 `json:"high"`
-	Impacts     int64    `json:"impacts"`
-	Vibrations  int64    `json:"vibrations"`
-	Missing     int      `json:"missing"`
-	Suspect     int      `json:"suspect"`
+	Pairs       []soilPair `json:"pairs,omitempty"`
+	Break       bool       `json:"break,omitempty"`
+	Steps       []step     `json:"steps,omitempty"`
+	Version     int        `json:"profile_version,omitempty"`
+	Outside     bool       `json:"out_of_range,omitempty"`
+	LowAt       *int64     `json:"low_at,omitempty"`
+	HighAt      *int64     `json:"high_at,omitempty"`
+	ImpactAt    *int64     `json:"impact_at,omitempty"`
+	VibrationAt *int64     `json:"vibration_at,omitempty"`
+	At          int64      `json:"at"`
+	End         int64      `json:"end"`
+	Low         *float64   `json:"low"`
+	High        *float64   `json:"high"`
+	Impacts     int64      `json:"impacts"`
+	Vibrations  int64      `json:"vibrations"`
+	Missing     int        `json:"missing"`
+	Suspect     int        `json:"suspect"`
 }
 
 func (a *app) history(w http.ResponseWriter, r *http.Request) {
@@ -222,8 +225,13 @@ func (a *app) history(w http.ResponseWriter, r *http.Request) {
 		reply(w, data, err)
 		return
 	}
+	if sensor == "soil" || field == "soil_raw" && q.Get("pairs") == "1" {
+		data, err := a.soilHistory(r.Context(), node, field, from, to, width, q.Get("pairs") == "1")
+		reply(w, data, err)
+		return
+	}
 	if sensor != "" {
-		data, err := a.calibratedHistory(r.Context(), node, sensor, from, to, width)
+		data, err := a.plateHistory(r.Context(), node, from, to, width)
 		reply(w, data, err)
 		return
 	}
@@ -319,6 +327,21 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 	}
 	extraColumns := ""
 	count := 13
+	var soilWindowFilter soilFilter
+	var obs soilReading
+	if field == "soil_raw" {
+		soilWindowFilter = a.intervals[node].soilFilter(false, 0)
+		if e = a.soilRows(r.Context(), tx, node, &soilWindowFilter, from, from, nil); e != nil {
+			reply(w, nil, e)
+			return
+		}
+		if d == nil {
+			header = append(header, "repeated")
+		}
+		header = append(header, "soil_filtered")
+		extraColumns = ",coalesce(extended,tick,at),coalesce(CAST((data->>'soil_raw_age_s')*1000 AS INTEGER),0),coalesce(mode,'')"
+		order = ",extended,id"
+	}
 	if channels[field] == "POS" {
 		count += 3
 		header = append(header, "fix_at", "fix_time_source", "fix_age_s", "repeated")
@@ -336,12 +359,15 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 	out := csv.NewWriter(w)
 	out.Write(header)
 	vals := make([]any, count)
-	args := make([]any, count+1)
+	args := make([]any, count)
 	for i := range vals {
 		args[i] = &vals[i]
 	}
 	var repeat bool
-	args[count] = &repeat
+	if field == "soil_raw" {
+		args = append(args, &obs.tick, &obs.age, &obs.mode)
+	}
+	args = append(args, &repeat)
 	row := make([]string, count, len(header))
 	for rows.Next() {
 		if rows.Scan(args...) != nil {
@@ -360,19 +386,26 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 		if channels[field] == "POS" {
 			record = append(record, strconv.FormatBool(repeat))
 		}
+		eligible := !repeat && row[9] == "0"
+		var input *int
+		if eligible && (d != nil || field == "soil_raw") {
+			if x, ok := vals[10].(int64); ok {
+				v := int(x)
+				input = &v
+			}
+			if field == "soil_raw" {
+				obs.at, obs.seen, obs.session, obs.gateway, obs.raw = vals[0].(int64), vals[3].(int64), str(vals[4]), str(vals[5]), input
+				input = soilWindowFilter.observe(obs, a.profiles.At(node, "soil", obs.at)).Filtered
+			}
+		}
 		if d != nil {
 			extra := []string{"", "", "", "", strconv.FormatBool(repeat)}
-			if !repeat && row[9] == "0" {
-				var raw *int
-				if x, ok := vals[10].(int64); ok {
-					v := int(x)
-					raw = &v
-				}
-				v := d.observe(vals[0].(int64), raw)
+			if eligible {
+				v := d.observe(vals[0].(int64), input)
 				if v.Profile != nil {
 					extra[1] = strconv.Itoa(v.Profile.Version)
 					extra[2] = strconv.FormatBool(*v.Profile.Provisional)
-					if raw != nil {
+					if input != nil {
 						extra[3] = strconv.FormatBool(v.Outside)
 					}
 					if v.Value != nil {
@@ -381,6 +414,16 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 				}
 			}
 			record = append(record, extra...)
+		}
+		if field == "soil_raw" {
+			if d == nil {
+				record = append(record, strconv.FormatBool(repeat))
+			}
+			filtered := ""
+			if input != nil {
+				filtered = strconv.Itoa(*input)
+			}
+			record = append(record, filtered)
 		}
 		if out.Write(record) != nil {
 			return

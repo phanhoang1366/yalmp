@@ -279,7 +279,7 @@ try {
       assert(!(await page.getByText("Show path", { exact: true }).isVisible()));
       for (const [id, source, measurement] of [
         ["bench-a", "ESP32", "Temperature"],
-        ["bench-b", "ESP32", "Soil ADC"],
+        ["bench-b", "ESP32", "Soil ADC — raw"],
         ["handset-a", "Android", "Ambient light"],
         ["handset-b", "Android", "Battery"],
         ["bench-c", "weather.v2", "Humidity"],
@@ -301,6 +301,48 @@ try {
           .textContent();
         if (id === "bench-a")
           assert.doesNotMatch(labels, /Roll|Peak|Pressure|Soil/);
+        if (id === "bench-b") {
+          const field = page.locator("#history select").nth(1);
+          await page.locator("#history select").last().selectOption("900");
+          assert.doesNotMatch(labels, /Relative soil/);
+          await field.selectOption("soil_raw");
+          await svg.locator("path.soilRaw").waitFor();
+          await field.selectOption("soil_filtered");
+          await svg.locator("path.soilFiltered").waitFor();
+          await field.selectOption("soil_compare");
+          await svg.locator("path.soilRaw").waitFor();
+          await svg.locator("path.soilFiltered").waitFor();
+          await svg.scrollIntoViewIfNeeded();
+          // The synthetic spike is the lowest ADC point in the path.
+          const path = await svg.locator("path.soilRaw").getAttribute("d");
+          const spike = [...path.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].sort(
+            (a, b) => +b[2] - +a[2],
+          )[0];
+          const position = { x: Math.round(+spike[1]), y: 100 };
+          if (width === 375) await svg.tap({ position });
+          else await svg.hover({ position });
+          assert.match(
+            await page.locator("#history output").innerText(),
+            /Raw 1976 counts.*Filtered 2455 counts/,
+          );
+          const plot = page.locator("#history .plot");
+          await plot.press("Escape");
+          for (let i = 0; i < 7; i++) await plot.press("ArrowRight");
+          assert.match(
+            await page.locator("#history output").innerText(),
+            /Raw 1976 counts.*Filtered 2455 counts.*− filtered -479 counts/,
+          );
+          assert.match(
+            await page.locator("#history .legend").innerText(),
+            /Raw.*Filtered/,
+          );
+          await check("soil-compare");
+          await page.locator("#diag-Soil-signal summary").click();
+          assert.match(
+            await page.locator("#diag-Soil-signal").innerText(),
+            /5 of 5/,
+          );
+        }
         if (id === "handset-a") {
           assert.doesNotMatch(labels, /Pressure/);
           await page

@@ -2,6 +2,13 @@ import { axis, local, zone } from "./time";
 import type { Station } from "./main";
 type Field = [string, string, string, number];
 type Bucket = {
+  pairs?: {
+    at: number;
+    raw: number | null;
+    filtered: number | null;
+    break?: boolean;
+  }[];
+  break?: boolean;
   steps?: { at: number; value: number | null }[];
   profile_version?: number;
   out_of_range?: boolean;
@@ -34,6 +41,19 @@ function samples(line: Line, from: number, gap: number) {
   for (const b of line.values) {
     if (version !== b.profile_version) split = true;
     version = b.profile_version;
+    if (b.pairs) {
+      for (const pair of b.pairs) {
+        if (pair.at < from) continue;
+        const value = line.field === "soil_raw" ? pair.raw : pair.filtered;
+        if (value == null) {
+          split = true;
+          continue;
+        }
+        points.push({ at: pair.at, value, split: split || !!pair.break });
+        split = false;
+      }
+      continue;
+    }
     if (b.steps) {
       for (const { at, value } of b.steps) {
         if (at < from) continue;
@@ -62,7 +82,12 @@ function samples(line: Line, from: number, gap: number) {
       points.push({
         ...p,
         split:
-          split || !!b.missing || !!b.suspect || !last || p.at - last.at > gap,
+          split ||
+          !!b.break ||
+          !!b.missing ||
+          !!b.suspect ||
+          !last ||
+          p.at - last.at > gap,
       });
       split = false;
     }
@@ -179,7 +204,7 @@ export class HistoryChart {
  <div class="line">
  <button type="button" hidden>Compare nodes</button>
  <label>Node <select></select></label>
- <label>Measurement <select></select></label>
+ <label class="measurement">Measurement <select></select></label>
  <label>Range <select><option value="60">1 min</option><option value="300">5 min</option><option value="900" selected>15 min</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="604800">7 days</option></select></label>
  <label><input type="checkbox"> Log scale</label>
  <span class="exports"></span></div>
@@ -254,7 +279,12 @@ export class HistoryChart {
       node = this.node.value;
     const ids = this.selectedNodes;
     const key = [this.comparing, ...ids, field, this.span].join("/");
-    const names = field === "motion" ? ["peak_g", "rms_g"] : [field];
+    // Both lines and the difference come from a single SQLite snapshot.
+    const names =
+      field === "motion"
+        ? ["peak_g", "rms_g"]
+        : [field === "soil_compare" ? "soil_raw" : field];
+    const adc = ["soil_compare", "soil_raw", "soil_filtered"].includes(field);
     this.scale.parentElement!.hidden = this.selected[2] !== "g";
     if (key !== this.key) {
       this.controller?.abort();
@@ -277,7 +307,8 @@ export class HistoryChart {
       .map((id) => {
         const latest = this.stations.find((s) => s.node === id)?.latest;
         return (
-          (field === "rain_state" ||
+          (adc ||
+          field === "rain_state" ||
           field === "soil_relative_percent" ||
           field in (latest?.ENV?.fields ?? {})
             ? latest?.ENV
@@ -297,8 +328,11 @@ export class HistoryChart {
         );
       names.forEach((name, i) => {
         const a = exports.children[i] as HTMLAnchorElement;
-        a.textContent =
-          names.length === 1 ? "Export CSV" : (i ? "RMS" : "Peak") + " CSV";
+        a.textContent = adc
+          ? "Raw + filtered CSV"
+          : names.length === 1
+            ? "Export CSV"
+            : (i ? "RMS" : "Peak") + " CSV";
         a.href =
           "/api/v1/export.csv?" +
           new URLSearchParams({
@@ -359,6 +393,7 @@ export class HistoryChart {
                   from: String(start),
                   to: String(to),
                   times: "1",
+                  ...(adc ? { pairs: "1" } : {}),
                 }),
               { signal: controller.signal },
             );
@@ -402,6 +437,10 @@ export class HistoryChart {
       ? this.lines.flatMap((l) => l.values)
       : this.lines[0].values;
     const compared = this.comparing;
+    const both = this.field.value === "soil_compare";
+    const lines = both
+      ? [this.lines[0], { ...this.lines[0], field: "soil_filtered" }]
+      : this.lines;
     const origin = (line: Line) =>
       this.stations.find((s) => s.node === line.node)?.latest.MOT?.basis ===
       "received_at"
@@ -410,13 +449,24 @@ export class HistoryChart {
     const color = (line: Line) =>
       compared
         ? "series" + this.colors.get(line.node)
-        : line.field === "rms_g"
-          ? "rms"
-          : "peak";
+        : line.field === "soil_filtered"
+          ? "soilFiltered"
+          : line.field === "soil_raw"
+            ? "soilRaw"
+            : line.field === "rms_g"
+              ? "rms"
+              : "peak";
     const top = compared ? 24 * this.lines.length + 6 : 32;
-    const points = this.lines.flatMap((l) =>
+    const points = lines.flatMap((l) =>
       l.values.flatMap((b) =>
-        b.low === null || b.high === null ? [] : [b.low, b.high],
+        b.pairs
+          ? b.pairs.flatMap((p) => {
+              const v = l.field === "soil_raw" ? p.raw : p.filtered;
+              return v == null ? [] : [v];
+            })
+          : b.low === null || b.high === null
+            ? []
+            : [b.low, b.high],
       ),
     );
     const [, , unit, precision] = this.selected;
@@ -494,7 +544,7 @@ export class HistoryChart {
     const add = (t: number, v: string) => {
       if (t >= from) info.set(t, [...(info.get(t) ?? []), v]);
     };
-    const series = this.lines.map((line, index) => {
+    const series = lines.map((line, index) => {
       const n = this.stations.find((s) => s.node === line.node);
       const kind =
         event || line.field === "inclination_deg"
@@ -520,11 +570,15 @@ export class HistoryChart {
       const data = samples(line, from, gap);
       const name = compared
         ? line.node
-        : line.field === "rms_g"
-          ? "RMS"
-          : line.field === "peak_g"
-            ? "Peak"
-            : this.selected[1].split(" (")[0];
+        : both
+          ? index
+            ? "Filtered"
+            : "Raw"
+          : line.field === "rms_g"
+            ? "RMS"
+            : line.field === "peak_g"
+              ? "Peak"
+              : this.selected[1].split(" (")[0];
       let path = "";
       data.forEach((p, i) => {
         const X = x(p.at),
@@ -628,6 +682,15 @@ export class HistoryChart {
       cursor.setAttribute("x1", String(x(at)));
       cursor.setAttribute("x2", String(x(at)));
       const readings = [...info.get(at)!];
+      if (both) {
+        const raw = series[0].data.find((p) => p.at === at);
+        const filtered = series[1].data.find((p) => p.at === at);
+        if (raw && filtered)
+          readings.push(
+            "Raw − filtered " + (raw.value - filtered.value) + " counts",
+          );
+        else if (!filtered) readings.push("Filtered unavailable");
+      }
       for (const { name, data, gap } of series) {
         if (!compared || data.some((p) => p.at === at)) continue;
         const nearest = data.reduce<Point | undefined>(

@@ -32,8 +32,8 @@ func TestGenerateDemo(t *testing.T) {
 	if _, e = db.writer.Exec(`UPDATE readings SET data=json_set(data,'$.peak_g',6.5,'$.rms_g',0), impacts=3,vibrations=1 WHERE node='demo' AND at=?`, at-30000); e != nil {
 		t.Fatal(e)
 	}
-	for _, name := range []string{"gateway_metadata", "gateway_status", "gateway_motion", "gateway_health", "gateway_environment", "gateway_position", "gateway_health_no_fix", "ios_metadata", "ios_status", "ios_motion_invalid", "ios_health_background", "ios_environment",
-		"android_metadata", "android_motion", "android_environment", "android_health_no_env", "esp32_metadata", "esp32_environment", "esp32_environment_analog", "future_metadata", "future_environment"} {
+	for _, name := range []string{"gateway_metadata", "gateway_status", "gateway_motion", "gateway_health", "gateway_position", "gateway_health_no_fix", "ios_metadata", "ios_status", "ios_motion_invalid", "ios_health_background", "ios_environment",
+		"android_metadata", "android_motion", "android_environment", "android_health_no_env", "esp32_metadata", "esp32_environment", "future_metadata", "future_environment"} {
 		s := fixture(t, name)
 		s.at = at
 		s.seen = at
@@ -60,9 +60,26 @@ func TestGenerateDemo(t *testing.T) {
 		s := observation(t, at-300000, i, adc)
 		*s.tick = 1000000 + int64(i)*5000
 		s.session = "demo-rain"
-		s.seen = at
 		s.stamp = time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano)
-		s.data = strings.Replace(s.data, "2265", strconv.Itoa(3260-i*34), 1)
+		s.data = strings.Replace(s.data, "2265", strconv.Itoa(3260-i*35), 1)
+		put(t, db, s)
+	}
+	last := fixture(t, "gateway_environment")
+	last.session = "demo-rain"
+	*last.tick = 1300000
+	last.at, last.seen = at, at
+	last.stamp = time.UnixMilli(at).UTC().Format(time.RFC3339Nano)
+	put(t, db, last)
+	values := syntheticSoil(t)
+	for i, adc := range values {
+		s := fixture(t, "esp32_environment_analog")
+		s.at = at - int64(len(values)-1-i)*5000
+		s.seen = s.at
+		*s.tick += int64(i) * 5000
+		s.seq = strconv.Itoa(i + 1)
+		s.key = "soil-" + s.seq
+		s.stamp = time.UnixMilli(s.at).UTC().Format(time.RFC3339Nano)
+		s.data = strings.Replace(s.data, "2265", strconv.Itoa(adc), 1)
 		put(t, db, s)
 	}
 	// Two observation clocks, different cadences and a deliberate outage.

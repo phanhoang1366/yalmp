@@ -138,6 +138,10 @@ function siteHeading(root: HTMLElement, data: Sites, site: Site) {
       )
     )
       reason = "An inclination baseline is required.";
+    else if (usable.some((n) => n.environment?.soil?.state === "noisy"))
+      reason = "Soil readings are too noisy for assessment.";
+    else if (usable.some((n) => n.environment?.soil?.state === "insufficient"))
+      reason = "There are too few recent soil readings.";
     else if (usable.some((n) => n.movement.state === "dynamic"))
       reason = "Motion is affecting the orientation estimate.";
     else if (

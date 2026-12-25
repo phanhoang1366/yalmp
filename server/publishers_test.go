@@ -295,6 +295,10 @@ func TestDirectEnvironment(t *testing.T) {
 	if s := readSummary(t, a); s.Eligible != 0 || s.State != "unavailable" {
 		t.Fatal(s)
 	}
+	a.intervals = map[string]cadence{n.node: {Env: 2}}
+	for i := -4; i < 0; i++ {
+		put(t, a.db, packet(i, `{"soil_raw":2265}`))
+	}
 	first := packet(1, "")
 	repeat := first
 	repeat.key = "repeated"

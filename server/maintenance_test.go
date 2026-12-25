@@ -266,7 +266,7 @@ func TestMaintenanceLateReplay(t *testing.T) {
 	post.at = base + 10000
 	post.seen = now()
 	put(t, a.db, post)
-	if body := request(t, a, "sites", 200); strings.Contains(body, `"plate":"Wet"`) || !strings.Contains(body, `"percent":`) {
+	if body := request(t, a, "sites", 200); strings.Contains(body, `"plate":"Wet"`) || strings.Contains(body, `"percent":`) || !strings.Contains(body, `"state":"insufficient"`) {
 		t.Fatal(body)
 	}
 	history := request(t, a, fmt.Sprintf("history?node=%s&field=rain_state&from=%d&to=%d", late.node, late.at, post.at), 200)

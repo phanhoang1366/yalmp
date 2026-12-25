@@ -181,6 +181,20 @@ export function diagnostics(root: HTMLElement, n: Station) {
     ["Updates paused", h.location_updates_paused],
     ["Last fix age", h.last_location_age_s, "s"],
   ]);
+  const signal = n.latest.ENV?.soil;
+  if (signal)
+    section(
+      "Soil signal",
+      [
+        ["Quality", signal.quality],
+        ["Median window", signal.samples + " of " + signal.required],
+        ["Window span", signal.span_ms / 1000, "s"],
+        ["Recent reversals", signal.disturbances],
+        ["Observation period", signal.period_ms / 1000, "s"],
+        ["Minimum swing", signal.swing_counts, "counts"],
+      ],
+      "Three sharp reversals flag noise. Only good signals can contribute to soil assessment. Stability alone cannot establish accuracy.",
+    );
   section("Environment", [
     ["Last pressure age", h.last_pressure_age_s, "s"],
     ["Environment stale", gateway?.environment_stale ?? h.environment_stale],

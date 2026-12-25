@@ -6,7 +6,7 @@ import (
 	"slopewatch/internal/calibration"
 )
 
-var derivedFields = map[string]string{"soil_relative_percent": "soil", "rain_state": "rain"}
+var derivedFields = map[string]string{"soil_relative_percent": "soil", "soil_filtered": "soil", "rain_state": "rain"}
 var derivedNames = map[string]string{"soil": "soil_relative_percent", "rain": "rain_state"}
 
 type derived struct {
@@ -103,13 +103,19 @@ func (a *app) prepareCalibrationSince(ctx context.Context, tx *sql.Tx, node, sen
 	return d, rows.Err()
 }
 
-func (a *app) calibrateLatest(ctx context.Context, tx *sql.Tx, node string, r object) error {
-	if len(a.profiles[node]) == 0 {
-		return nil
-	}
+func (a *app) calibrateLatest(ctx context.Context, tx *sql.Tx, node string, r object, since int64, last object) error {
 	data, _ := r["fields"].(fieldSet)
 	fields, _ := r["field_stale"].(object)
 	values := map[string]derived{}
+	// A sparse publisher may continue sending other channels after the
+	// last soil reading has aged out of the field lookup.
+	if _, ok := data["soil_raw"]; !ok && last["soil_raw"] != nil {
+		filter := a.intervals[node].soilFilter(true, since)
+		r["soil"] = soilSignal{Quality: "stale", Required: soilWindow, Swing: soilSwing, Period: filter.period}
+		if p := a.profiles.At(node, "soil", last["soil_raw"].(int64)); p != nil {
+			values["soil_relative_percent"] = derived{Profile: p}
+		}
+	}
 	for _, sensor := range []string{"soil", "rain"} {
 		f, ok := data[sensor+"_raw"]
 		if !ok {
@@ -117,6 +123,23 @@ func (a *app) calibrateLatest(ctx context.Context, tx *sql.Tx, node string, r ob
 		}
 		at := f.At
 		p := a.profiles.At(node, sensor, at)
+		if sensor == "soil" {
+			filter := a.intervals[node].soilFilter(true, since)
+			s := soilSignal{Quality: "insufficient", Required: soilWindow, Swing: soilSwing, Period: filter.period}
+			err := a.soilRows(ctx, tx, node, &filter, at, at+1, func(_ soilReading, signal soilSignal, _ *calibration.Profile) { s = signal })
+			if err != nil {
+				return err
+			}
+			if fields["soil_raw"] == true {
+				s.Quality = "stale"
+			}
+			r["soil"] = s
+			if p != nil {
+				d := evaluator{profiles: a.profiles, node: node, sensor: sensor}
+				values[derivedNames[sensor]] = d.observe(at, s.Filtered)
+			}
+			continue
+		}
 		if p == nil {
 			continue
 		}
@@ -124,9 +147,7 @@ func (a *app) calibrateLatest(ctx context.Context, tx *sql.Tx, node string, r ob
 		if f.Value != nil {
 			raw := int(*f.Value)
 			v.Outside = p.Outside(raw)
-			if sensor == "soil" {
-				v.Value = p.RelativeSoil(raw)
-			} else if r["stale"] != true && fields["rain_raw"] != true {
+			if r["stale"] != true && fields["rain_raw"] != true {
 				_, state, e := a.anchor(ctx, tx, node, at+1)
 				if e != nil {
 					return e
@@ -149,18 +170,17 @@ type step struct {
 	Value *float64 `json:"value"`
 }
 
-func (a *app) calibratedHistory(ctx context.Context, node, sensor string, from, to, width int64) ([]bucket, error) {
+func (a *app) plateHistory(ctx context.Context, node string, from, to, width int64) ([]bucket, error) {
 	tx, e := a.db.reader.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, e
 	}
 	defer tx.Rollback()
-	d, e := a.prepareCalibration(ctx, tx, node, sensor, from)
+	d, e := a.prepareCalibration(ctx, tx, node, "rain", from)
 	if e != nil {
 		return nil, e
 	}
-	// Only the two allowlisted sensor names reach this query.
-	rows, e := tx.QueryContext(ctx, "SELECT at,"+sensor+"_raw FROM readings WHERE node=? AND kind='ENV' AND suspect=0 AND repeated=0 AND at>=? AND at<?"+fieldFilter(sensor+"_raw")+" ORDER BY at,extended,id", node, from, to)
+	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at,extended,id", node, from, to)
 	if e != nil {
 		return nil, e
 	}
@@ -186,23 +206,18 @@ func (a *app) calibratedHistory(ctx context.Context, node, sensor string, from, 
 		b.End = at
 		b.Outside = b.Outside || v.Outside
 		var value *float64
-		switch x := v.Value.(type) {
-		case float64:
-			value = &x
-		case calibration.State:
+		if x, ok := v.Value.(calibration.State); ok {
 			num := 0.0
 			if x == calibration.Wet {
 				num = 1
 			}
 			value = &num
 		}
-		if sensor == "rain" {
-			if previous > 0 && v.Profile != nil && at-previous > v.Profile.MaxGap {
-				b.Steps = append(b.Steps, step{At: at})
-			}
-			b.addStep(at, value)
-			previous = at
+		if previous > 0 && v.Profile != nil && at-previous > v.Profile.MaxGap {
+			b.Steps = append(b.Steps, step{At: at})
 		}
+		b.addStep(at, value)
+		previous = at
 		if value == nil {
 			b.Missing++
 			continue

@@ -56,7 +56,7 @@ func TestRainReplayAndRestart(t *testing.T) {
 			t.Fatal(e)
 		}
 		derived := nodes[0].Latest["ENV"].Derived
-		if fmt.Sprint(derived["rain_state"].Value) != want || derived["soil_relative_percent"].Value != 50.0 {
+		if fmt.Sprint(derived["rain_state"].Value) != want || derived["soil_relative_percent"].Value != nil {
 			t.Fatal(body)
 		}
 	}
@@ -105,7 +105,7 @@ func TestHistoricalCalibration(t *testing.T) {
 			t.Fatal(body)
 		}
 	}
-	q := "?node=duo-s-01&field=soil_relative_percent&from=1000000&to=1000001"
+	q := "?node=duo-s-01&field=soil_relative_percent&from=1020000&to=1020001"
 	if body := request(t, a, "history"+q, 200); !strings.Contains(body, `"low":50`) {
 		t.Fatal(body)
 	}
@@ -129,13 +129,20 @@ func TestCalibrationLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"rain_state", "soil_relative_percent"} {
+	for _, field := range []string{"rain_state", "soil_relative_percent", "soil_raw&pairs=1"} {
 		start := time.Now()
 		body := request(t, a, fmt.Sprintf("history?node=duo-s-01&field=%s&from=%d&to=%d", field, at-7*day, at), 200)
 		elapsed := time.Since(start)
 		var data []bucket
 		if json.Unmarshal([]byte(body), &data) != nil || len(data) < 500 || len(data) > 501 {
 			t.Fatal(len(data))
+		}
+		if strings.Contains(field, "pairs=1") {
+			for _, b := range data {
+				if len(b.Pairs) < 1 || len(b.Pairs) > 6 {
+					t.Fatal("unbounded or missing comparison data", len(b.Pairs))
+				}
+			}
 		}
 		t.Log(field, n, elapsed, len(body), "bytes", len(data), "buckets")
 	}
@@ -203,7 +210,8 @@ func TestDryRequiresFreshValidRain(t *testing.T) {
 	put(t, a.db, h)
 	check(false) // Only the rain field is flagged stale in the shared HEALTH fixture.
 	invalid := observation(t, base, 7, -1)
-	invalid.at = h.at
+	invalid.at = h.at + 1
+	invalid.seen = invalid.at
 	put(t, a.db, invalid)
 	check(false)
 }
