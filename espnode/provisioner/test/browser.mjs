@@ -36,8 +36,11 @@ try {
   });
   await page.addInitScript(() => {
     let controller;
+    window.serialEvents = [];
     const port = {
       async open() {
+        window.closedPort = false;
+        window.serialEvents.push("open");
         this.readable = new ReadableStream({
           start(c) {
             controller = c;
@@ -48,6 +51,7 @@ try {
             const { op, id, config, stage } = JSON.parse(
               new TextDecoder().decode(bytes).slice(4),
             );
+            window.serialEvents.push(op);
             const data = {
               hello: {
                 chip: "ESP32-S3",
@@ -108,7 +112,12 @@ try {
           },
         });
       },
+      async setSignals(signals) {
+        window.serialEvents.push(signals);
+        if (window.failSignals) throw Error("Unsupported");
+      },
       async close() {
+        window.serialEvents.push("close");
         window.closedPort = !this.readable.locked && !this.writable.locked;
       },
     };
@@ -157,6 +166,19 @@ try {
     () => document.querySelectorAll("#adc tbody tr").length === 1,
   );
   assert(!(await page.innerText("#adc")).includes("Soil"));
+  // Disconnect a reporting board without saving, rebooting or flashing.
+  await page.click("#connect");
+  await page.waitForFunction(() => window.closedPort);
+  assert.equal(await page.innerText("#message"), "USB serial port closed.");
+  const events = await page.evaluate(() => window.serialEvents);
+  const idle = { dataTerminalReady: false, requestToSend: false };
+  assert.deepEqual(events.slice(0, 3), ["open", idle, "hello"]);
+  assert(
+    events.slice(3, -2).every((op) => ["status", "get_config"].includes(op)),
+  );
+  assert.deepEqual(events.slice(-2), [idle, "close"]);
+  await page.click("#connect");
+  await page.waitForSelector("#settings:not([hidden])");
   await page.fill("[name=wifi_password]", "SYNTHETIC");
   await page.fill("[name=mqtt_password]", "SYNTHETIC");
   await page.click("#settings .primary");
@@ -175,8 +197,12 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  await page.evaluate(() => {
+    window.failSignals = true;
+  });
   await page.click("#connect");
   await page.waitForFunction(() => window.closedPort);
+  assert.match(await page.innerText("#message"), /DTR and RTS/);
   assert.deepEqual(errors, []);
   console.log("Chrome commissioning check passed");
 } finally {

@@ -105,8 +105,9 @@ async function closeDevice() {
     boot = flasher;
   link = flasher = undefined;
   clearDevice();
-  if (previous) await previous.close();
+  const released = previous ? await previous.close() : true;
   if (boot) await boot.close();
+  return released;
 }
 async function run(action: () => Promise<void>) {
   if (busy) return;
@@ -327,8 +328,12 @@ button("connect").onclick = () =>
   run(async () => {
     if (port) {
       port = undefined;
-      await closeDevice();
-      message("Disconnected.");
+      if (await closeDevice()) message("USB serial port closed.");
+      else
+        message(
+          "USB serial port closed. Could not release DTR and RTS. If readings stop, release BOOT and tap RESET.",
+          true,
+        );
       return;
     }
     port = await navigator.serial.requestPort();

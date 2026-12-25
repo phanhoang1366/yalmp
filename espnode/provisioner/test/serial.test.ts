@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SerialLink } from "../src/serial.ts";
 
-function mock() {
+function mock(supportsSignals = true) {
   let input: ReadableStreamDefaultController<Uint8Array>;
   const logs: string[] = [];
   let lost = false,
     closed = false;
   const requests: string[] = [];
+  const events: unknown[] = [];
   const port = {
     readable: new ReadableStream<Uint8Array>({
       start(c) {
@@ -19,9 +20,16 @@ function mock() {
         requests.push(new TextDecoder().decode(b));
       },
     }),
-    async open() {},
+    async open(options: SerialOptions) {
+      events.push(["open", options.flowControl]);
+    },
+    async setSignals(signals: SerialOutputSignals) {
+      events.push(["signals", signals, this.readable.locked]);
+      if (!supportsSignals) throw Error("Unsupported");
+    },
     async close() {
       assert(!this.readable.locked && !this.writable.locked);
+      events.push(["close"]);
       closed = true;
     },
   };
@@ -36,12 +44,38 @@ function mock() {
     link,
     logs,
     requests,
+    events,
     send: (s: string) => input.enqueue(new TextEncoder().encode(s)),
     pull: () => input.error(Error()),
     lost: () => lost,
     closed: () => closed,
   };
 }
+
+test("diagnostics release BOOT and EN on open and before closing without a reset command", async () => {
+  const p = mock();
+  const idle = { dataTerminalReady: false, requestToSend: false };
+  await p.link.open();
+  assert.deepEqual(p.events, [
+    ["open", "none"],
+    ["signals", idle, false],
+  ]);
+  assert.equal(await p.link.close(), true);
+  assert.deepEqual(p.events.slice(2), [["signals", idle, false], ["close"]]);
+  assert.deepEqual(p.requests, []);
+  assert(!p.lost());
+});
+
+test("unsupported modem controls still allow diagnostics and port cleanup", async () => {
+  const p = mock(false);
+  await p.link.open();
+  const result = p.link.command("hello");
+  p.send('SW1<{"id":1,"v":1,"ok":true}\n');
+  assert((await result).ok);
+  assert(p.logs.some((line) => line.includes("DTR")));
+  assert.equal(await p.link.close(), false);
+  assert(p.closed() && !p.lost());
+});
 
 test("match partial replies amid noise and oversized frames without echoing credentials", async () => {
   const p = mock();

@@ -34,9 +34,29 @@ export class SerialLink {
     this.log = log;
   }
   async open() {
-    await this.port.open({ baudRate: 115200, bufferSize: 8192 });
+    await this.port.open({
+      baudRate: 115200,
+      bufferSize: 8192,
+      flowControl: "none",
+    });
+    if (!(await this.releaseResetLines()))
+      this.log("Could not release DTR and RTS. The board may reset.");
     this.reader = this.port.readable!.getReader();
     this.loop = this.read(this.reader);
+  }
+  private async releaseResetLines() {
+    // The UART bridge drives BOOT via DTR and EN via RTS. Request both
+    // inactive together so diagnostics never issue a bootloader reset sequence.
+    try {
+      await this.port.setSignals({
+        dataTerminalReady: false,
+        requestToSend: false,
+      });
+      return true;
+    } catch {
+      // Some bridges lack modem controls. A cable pull can also reject this.
+      return false;
+    }
   }
   private line(raw: string) {
     if (!raw.startsWith("SW1<")) {
@@ -148,6 +168,9 @@ export class SerialLink {
     this.closing = true;
     await this.reader?.cancel().catch(() => {});
     await this.loop;
-    if (this.port.readable || this.port.writable) await this.port.close();
+    if (!this.port.readable && !this.port.writable) return false;
+    const released = await this.releaseResetLines();
+    await this.port.close();
+    return released;
   }
 }
