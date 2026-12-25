@@ -149,7 +149,15 @@ func (p saiProfile) soilEvidence(rows []soilReading, cal *calibration.Profile, f
 	if !level.Available {
 		trend = missingMetric("S_trend", level.Quality)
 	}
-	return p.soilFeature(level, trend, cal)
+	f := p.soilFeature(level, trend, cal)
+	if level.Available {
+		f.clock = environmentClock(filter.last, filter.step, cal.Version)
+	}
+	return f
+}
+
+func environmentClock(x soilReading, step int64, version int) evidenceClock {
+	return evidenceClock{At: x.at - x.age, Seen: x.seen, Session: x.session, Gateway: x.gateway, Mode: x.mode, Step: step, Revision: version}
 }
 
 func (p saiProfile) wetEvidence(rows []soilReading, cal *calibration.Profile, t, step int64) saiFeature {
@@ -159,6 +167,7 @@ func (p saiProfile) wetEvidence(rows []soilReading, cal *calibration.Profile, t,
 	reason := ""
 	var plate calibration.Plate
 	var tick int64
+	var last soilReading
 	for _, x := range rows {
 		at := x.at - x.age
 		if x.seen-at > step || x.age > step {
@@ -174,9 +183,13 @@ func (p saiProfile) wetEvidence(rows []soilReading, cal *calibration.Profile, t,
 			reason = "unknown_plate"
 		}
 		d.add(at, x.seen, state != calibration.Unknown, state == calibration.Wet)
+		last = x
 		tick = x.tick - x.age
 	}
 	f := p.duration("R", reason, d, p.Wet)
+	if f.Available {
+		f.clock = environmentClock(last, step, cal.Version)
+	}
 	f.Calibration = cal
 	return f
 }

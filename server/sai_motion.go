@@ -181,6 +181,7 @@ func (p saiProfile) motionFeatures(n *saiNode, rows []motionPoint, ref *referenc
 		reason = ""
 	}
 	n.Features["V"] = p.duration("V", vibrationReason, activity, p.Vibration)
+	n.quiet = angles
 	tilt, xs := p.window("T", angles, t, p.Tilt, 1000)
 	d := p.trend("D", angles, t, p.Rate, 1000, p.Bucket*1000)
 	if reason != "" {
@@ -207,5 +208,12 @@ func (p saiProfile) motionFeatures(n *saiNode, rows []motionPoint, ref *referenc
 			f.RawDeviation = &angles[len(angles)-1].value
 		}
 		n.Features[k] = f
+	}
+	for _, key := range []string{"T", "D", "V"} {
+		f := n.Features[key]
+		if f.Available {
+			f.clock = evidenceClock{At: previous.at, Seen: previous.seen, Session: previous.session, Gateway: previous.gateway, Mode: previous.mode, Step: 1000, Revision: f.Baseline}
+			n.Features[key] = f
+		}
 	}
 }

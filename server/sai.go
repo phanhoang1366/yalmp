@@ -23,6 +23,8 @@ type saiMetric struct {
 	Active    *int64   `json:"active_ms,omitempty"`
 }
 type saiFeature struct {
+	// Preserve the exact acquisition behind the selected measurement.
+	clock evidenceClock
 	saiMetric
 	Weight          float64              `json:"weight"`
 	AvailableWeight float64              `json:"available_weight"`
@@ -35,10 +37,13 @@ type saiFeature struct {
 	RawDeviation    *float64             `json:"latest_deviation_deg,omitempty"`
 }
 type saiNode struct {
-	ID           string                `json:"node"`
-	Group        string                `json:"comparison_group,omitempty"`
-	Connectivity string                `json:"connectivity"`
-	Features     map[string]saiFeature `json:"features"`
+	quiet                                   []saiPoint
+	since                                   int64
+	expectsMotion, expectsSoil, expectsRain bool
+	ID                                      string                `json:"node"`
+	Group                                   string                `json:"comparison_group,omitempty"`
+	Connectivity                            string                `json:"connectivity"`
+	Features                                map[string]saiFeature `json:"features"`
 }
 type saiSpread struct {
 	Feature  string  `json:"feature"`

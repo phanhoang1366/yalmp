@@ -2,11 +2,13 @@
 
 One Go service subscribes to [MQTT v1](../common/mqtt-v1.md), stores history in SQLite and serves an API that defaults to read-only. The dashboard build adds the web assets. Both builds embed the same migrations. Run **one** instance against a database and give it a unique MQTT client ID. The [protocol audit](../docs/protocol-audit.md) explains the publisher clocks and limits.
 
-See [node maintenance](maintenance.md) for the local CLI, interval and assessment behavior, and optional authenticated dashboard writes. Back up the database before upgrading to schema 4.
+See [node maintenance](maintenance.md) for the local CLI, interval and assessment behavior, and optional authenticated dashboard writes. Back up the database before upgrading to schema 5.
 
 See [experimental site assessment](assessment.md) for optional site membership, installation references, feature definitions and the adjustable platform procedure.
 
 The [experimental Slope Anomaly Index](sai.md) adds per-site scores, evidence weights, missing contributions and node diagnostics to the same snapshot. The built-in `laboratory-v1` profile is for controlled experiments only.
+
+Both builds run [shadow warning evaluation](warnings.md) for configured sites without browser requests. Migration 005 adds durable shadow states, events and policy definitions. No notification or actuation path exists. The default policy pairs with `laboratory-v1` version 1. Set `SW_WARNING_PROFILE` to a matching JSON file when customizing the scoring profile identity.
 
 ## Build and verify
 
@@ -109,6 +111,8 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 |---|---|
 | `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue and database bytes |
 | `sites` | Site inventory, availability summaries, individual [assessment measurements](assessment.md) and [experimental scores](sai.md) |
+| `warnings` | Last completed shadow evaluation by site, support, evidence, candidate progress and blocking reasons |
+| `warnings/history?site=ID` | Newest confirmed transitions with policy snapshots. Use `kind=all` for quality and configuration events, `limit=1..100` and `before=ID` to page |
 | `nodes/{id}/maintenance` | Current interval or null. See [maintenance](maintenance.md) for optional authorized PUT and DELETE requests. |
 | `nodes?after=ID` | Up to 100 nodes sorted by exact ID, exclusive cursor. Includes metadata and capabilities, status and observation times, last non-control receipt, diagnostic state, last_valid times and latest by kind with source stamp, basis, session, sequence, data and stale flag. Dashboard reads up to 1,000 nodes. |
 | `track?node=ID&from=MS&to=MS` | Portable positions only, [from,to), at most seven days. Each point contains at, lat, lon, session and break. At most 1,001 paired fixes, retaining the last fix per epoch-aligned bucket. Optional width in ms must be at least ceil(span/1000) and at most seven days. A break starts a new segment. |

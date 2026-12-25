@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"log"
+	"sync/atomic"
+	"time"
+)
+
+type warningView struct {
+	Site    string `json:"site"`
+	Mode    string `json:"mode"`
+	Profile string `json:"profile"`
+	Version int    `json:"version"`
+	Since   int64  `json:"time_in_state_ms"`
+	warningDecision
+	warningFrame
+}
+
+type warningSnapshot struct {
+	sites   map[string]*warningView
+	at      int64
+	failure string
+}
+
+// The scheduler is the sole owner of mutable timers. HTTP readers only
+// access immutable snapshots published after the corresponding commit.
+type warningService struct {
+	profile    warningProfile
+	policies   map[string]warningPolicy
+	checkpoint map[string]int64
+	published  atomic.Pointer[warningSnapshot]
+	previous   time.Time
+}
+
+func (a *app) initWarnings(ctx context.Context, p warningProfile) error {
+	w := &warningService{profile: p, policies: map[string]warningPolicy{}, checkpoint: map[string]int64{}}
+	snap := &warningSnapshot{sites: map[string]*warningView{}}
+	for _, v := range a.inventory.Sites {
+		policy, e := a.policyFor(p, v)
+		if e != nil {
+			return e
+		}
+		saved, e := a.db.loadConfirmed(ctx, v.ID)
+		if e != nil {
+			return e
+		}
+		w.policies[v.ID] = policy
+		snap.sites[v.ID] = &warningView{Site: v.ID, Mode: p.Mode, Profile: p.ID, Version: p.Version, warningDecision: warningDecision{confirmedWarning: saved}}
+	}
+	w.published.Store(snap)
+	a.warnings = w
+	return nil
+}
+
+func (w *warningService) resetReason(t time.Time) string {
+	if w.previous.IsZero() {
+		return "evaluator_started"
+	}
+	wall := t.UnixMilli() - w.previous.UnixMilli()
+	elapsed := t.Sub(w.previous).Milliseconds()
+	if wall < 0 || elapsed < 0 || abs(wall-elapsed) > w.profile.Tolerance {
+		return "clock_discontinuity"
+	}
+	if elapsed > w.profile.Stall {
+		return "evaluator_stall"
+	}
+	return ""
+}
+
+func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) error {
+	old := w.published.Load()
+	reset := w.resetReason(t)
+	w.previous = t
+	if old.failure != "" {
+		reset = old.failure
+	}
+	failed := func(code string, err error) error {
+		w.published.Store(&warningSnapshot{sites: old.sites, at: old.at, failure: code})
+		return err
+	}
+	r, err := a.siteSnapshot(ctx, t.UnixMilli())
+	if err != nil {
+		return failed("evaluation_failed", err)
+	}
+	snap := &warningSnapshot{sites: map[string]*warningView{}, at: r.At}
+	var changes []warningChange
+	for _, site := range r.Sites {
+		id := site.ID
+		policy := w.policies[id]
+		prev := old.sites[id].warningDecision
+		frame := w.profile.evidence(r.Profile, r.SAI[id])
+		decision := w.profile.decide(prev, frame, policy.digest, reset)
+		view := &warningView{Site: id, Mode: w.profile.Mode, Profile: w.profile.ID, Version: w.profile.Version, warningDecision: decision, warningFrame: frame}
+		snap.sites[id] = view
+		kind := ""
+		switch {
+		case decision.Confirmed != nil:
+			kind = "transition"
+		case prev.Policy != "" && prev.Policy != decision.Policy:
+			kind = "configuration"
+		case prev.Quality != decision.Quality || prev.AssessmentQuality != decision.AssessmentQuality:
+			kind = "quality"
+		}
+		if kind != "" || decision.LastEvidence > prev.LastEvidence && r.At-w.checkpoint[id] >= 60000 {
+			changes = append(changes, warningChange{prev.confirmedWarning, view, policy, kind})
+		}
+	}
+	if err = a.db.saveWarnings(ctx, changes); err != nil {
+		return failed("persistence_failed", err)
+	}
+	for _, c := range changes {
+		w.checkpoint[c.view.Site] = r.At
+	}
+	w.published.Store(snap)
+	return nil
+}
+
+func (a *app) runWarnings(ctx context.Context, done chan<- struct{}) {
+	defer close(done)
+	w := a.warnings
+	if len(w.policies) == 0 {
+		return
+	}
+	ticker := time.NewTicker(time.Duration(w.profile.Interval) * time.Millisecond)
+	defer ticker.Stop()
+	w.loop(ctx, a, time.Now, ticker.C)
+}
+
+func (w *warningService) loop(ctx context.Context, a *app, clock func() time.Time, ticks <-chan time.Time) {
+	for {
+		// Never use a tick buffered before an evaluator stall as the clock.
+		tick, cancel := context.WithTimeout(ctx, time.Duration(w.profile.Stall)*time.Millisecond)
+		err := w.evaluate(tick, a, clock())
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("shadow evaluation: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-ticks:
+			if !ok {
+				return
+			}
+		}
+	}
+}

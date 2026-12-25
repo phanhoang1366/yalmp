@@ -106,8 +106,8 @@ When every member is in maintenance the assessment is paused.
 }
 ```
 
-## C.3.2.1 handoff
+## Shadow warning evaluation
 
-Use `siteSnapshot(ctx, evaluationTimeMS)` on a scheduler independent of HTTP clients. Feed `report.SAI[siteID]` and `report.Summaries[siteID]` to a separate policy function. Preserve the measurement time, profile version, selected nodes, baseline revisions, coverage and reasons. Treat paused, unavailable and partial evidence explicitly. Repeated evaluations of the same samples must not advance a persistence timer as fresh measurements. Test changes of source, quiet recovery after vibration, and the correlated T/D response on the mechanical platform before choosing transition thresholds.
+[C.3.2.1](warnings.md) now reads `siteSnapshot(ctx, evaluationTimeMS)` independently of HTTP clients. It uses the selected SAI evidence, all eligible movement candidates and their source and receipt clocks. The warning API carries the exact assessment from that evaluation. A later request to `/sites` can have a different time and a different SAI.
 
 The scoring path reuses motion rows and performs one additional indexed, bounded ENV scan per eligible environmental member. The existing day cache still supplies longer site measurements. Run `go test -run TestSAI .` for synthetic checks and `go test -run '^$' -bench AssessmentDay -benchmem .` for snapshot cost without HTTP or JSON serialization.

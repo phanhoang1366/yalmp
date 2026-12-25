@@ -31,6 +31,7 @@ type app struct {
 	admin     adminAccess
 	inventory inventory
 	scoring   saiProfile
+	warnings  *warningService
 	assessMu  sync.Mutex
 	envCache  map[string]*envSeries
 	profiles  calibration.Catalog
@@ -229,6 +230,10 @@ func main() {
 	if e != nil {
 		log.Fatalf("SW_SAI_PROFILE: %v", e)
 	}
+	policy, e := loadWarning(env("WARNING_PROFILE", ""), a.scoring)
+	if e != nil {
+		log.Fatalf("SW_WARNING_PROFILE: %v", e)
+	}
 	a.profiles, e = calibration.Load(env("CALIBRATION", ""))
 	if e != nil {
 		log.Fatalf("SW_CALIBRATION: %v", e)
@@ -258,6 +263,11 @@ func main() {
 			log.Fatal(e)
 		}
 	}
+	if e = a.initWarnings(ctx, policy); e != nil {
+		log.Fatalf("load shadow state: %v", e)
+	}
+	warningsDone := make(chan struct{})
+	go a.runWarnings(ctx, warningsDone)
 	go a.write(done)
 	disconnected := make(chan struct{})
 	go func() { defer close(disconnected); a.broker(ctx, opts) }()
@@ -272,6 +282,7 @@ func main() {
 	defer cancel()
 	srv.Shutdown(shutdown)
 	<-disconnected
+	<-warningsDone
 	a.gate.Lock()
 	a.stopped = true
 	close(a.queue)

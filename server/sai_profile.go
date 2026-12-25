@@ -51,6 +51,13 @@ func loadSAI(path string) (saiProfile, error) {
 
 func parseSAI(data []byte) (saiProfile, error) {
 	var p saiProfile
+	if err := decodeProfile(data, &p); err != nil {
+		return p, err
+	}
+	return p, p.validate()
+}
+
+func decodeProfile(data []byte, target any) error {
 	// JSON null must not quietly become a zero weight or breakpoint.
 	tokens := json.NewDecoder(bytes.NewReader(data))
 	for {
@@ -59,21 +66,21 @@ func parseSAI(data []byte) (saiProfile, error) {
 			break
 		}
 		if e != nil {
-			return p, e
+			return e
 		}
 		if v == nil {
-			return p, errors.New("null scoring parameter")
+			return errors.New("null profile parameter")
 		}
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if e := d.Decode(&p); e != nil {
-		return p, e
+	if e := d.Decode(target); e != nil {
+		return e
 	}
 	if d.Decode(new(any)) != io.EOF {
-		return p, errors.New("expected one scoring profile")
+		return errors.New("expected one profile")
 	}
-	return p, p.validate()
+	return nil
 }
 func finiteScore(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 func (p saiProfile) validate() error {

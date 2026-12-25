@@ -120,6 +120,18 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 		return nil, e
 	}
 	conn := str(station["state"])
+	// Calibration also establishes an expected environmental channel
+	// before the first observation, unless the publisher disables it.
+	configured := func(sensor string) bool {
+		enabled, known := meta.Capabilities[sensors[sensor]]
+		return (!known || enabled) && a.profiles.At(n.ID, sensor, t) != nil
+	}
+	defer func() {
+		score.since = n.since
+		score.expectsMotion = motionCap
+		score.expectsSoil = configured("soil")
+		score.expectsRain = configured("rain")
+	}()
 	*score = a.scoring.node(n, conn, "unsupported")
 	if active != nil {
 		*score = a.scoring.node(n, conn, "maintenance")

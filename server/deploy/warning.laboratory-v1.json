@@ -1,0 +1,14 @@
+{
+  "id": "laboratory-warning-v1", "version": 1, "mode": "shadow",
+  "scoring_profile": "laboratory-v1", "scoring_version": 1,
+  "interval_ms": 1000, "max_stall_ms": 3000, "clock_tolerance_ms": 500,
+  "max_motion_age_ms": 3000, "max_env_age_intervals": 2,
+  "initial_normal_s": 30, "minimum_clear_fraction": 0.80,
+  "progress_window_s": 5, "minimum_departure_deg": 0.5,
+  "credible_deg_min": 0.25, "severe_deg_min": 1, "severe_departure_deg": 2,
+  "critical_deg_min": 2, "recent_rate_fraction": 0.5, "release_deg_min": 0.15,
+  "watch":    {"score":25,"hold_s":30,"inclination_deg":1,"inclination_s":30,"release_score":15,"release_deg":0.5,"recovery_s":300},
+  "warning":  {"score":50,"hold_s":15,"inclination_deg":3,"inclination_s":10,"release_score":40,"release_deg":0.8,"recovery_s":180},
+  "critical": {"score":75,"hold_s":10,"inclination_deg":5,"inclination_s":10,"release_score":65,"release_deg":2.5,"recovery_s":120},
+  "progressive_critical_s": 10
+}

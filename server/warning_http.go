@@ -1,0 +1,109 @@
+package main
+
+import (
+	"encoding/json"
+	"math"
+	"net/http"
+	"strconv"
+)
+
+func (a *app) currentWarnings(w http.ResponseWriter, r *http.Request) {
+	svc := a.warnings
+	if svc == nil {
+		http.Error(w, "warning evaluator unavailable", 503)
+		return
+	}
+	snap := svc.published.Load()
+	t := now()
+	failure := snap.failure
+	if failure == "" {
+		switch {
+		case snap.at == 0 && len(snap.sites) > 0:
+			failure = "starting"
+		case snap.at > 0 && (t < snap.at || t-snap.at > svc.profile.Stall):
+			failure = "evaluator_stale"
+		}
+	}
+	sites := map[string]warningView{}
+	for id, stored := range snap.sites {
+		v := *stored
+		if v.Entered != 0 {
+			v.Since = max(0, t-v.Entered)
+		}
+		if failure != "" {
+			v.Supported = false
+			v.Quality = "unavailable"
+			v.Candidates = nil
+			v.Confirmed = nil
+			v.Overrides = nil
+			v.Reasons = []string{failure, "last_committed_snapshot"}
+		}
+		sites[id] = v
+	}
+	reply(w, object{"mode": svc.profile.Mode, "profile": svc.profile, "now": t, "evaluated_at": snap.at, "error": failure, "sites": sites}, nil)
+}
+
+func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	site, kind := q.Get("site"), q.Get("kind")
+	if kind == "" {
+		kind = "transition"
+	}
+	limit, before := int64(20), int64(math.MaxInt64)
+	var err error
+	if q.Has("limit") {
+		limit, err = strconv.ParseInt(q.Get("limit"), 10, 64)
+	}
+	if err == nil && q.Has("before") {
+		before, err = strconv.ParseInt(q.Get("before"), 10, 64)
+	}
+	if err != nil || !nodeID.MatchString(site) || limit < 1 || limit > 100 || before < 1 ||
+		(kind != "all" && kind != "transition" && kind != "quality" && kind != "configuration") {
+		http.Error(w, "invalid site, kind, limit or before", 400)
+		return
+	}
+	sqlText := "SELECT id,at,kind,policy,detail FROM warning_events WHERE site=? AND id<?"
+	args := []any{site, before}
+	if kind != "all" {
+		sqlText += " AND kind=?"
+		args = append(args, kind)
+	}
+	rows, err := a.db.reader.QueryContext(r.Context(), sqlText+" ORDER BY id DESC LIMIT ?", append(args, limit+1)...)
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	defer rows.Close()
+	events := []object{}
+	policies := map[string]json.RawMessage{}
+	var cursor *int64
+	for rows.Next() {
+		var id, at int64
+		var k, digest, detail string
+		if err = rows.Scan(&id, &at, &k, &digest, &detail); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		if int64(len(events)) == limit {
+			n := events[len(events)-1]["id"].(int64)
+			cursor = &n
+			break
+		}
+		policies[digest] = nil
+		events = append(events, object{"id": id, "site": site, "at": at, "kind": k, "policy_digest": digest, "detail": json.RawMessage(detail)})
+	}
+	if err = rows.Err(); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	rows.Close()
+	for digest := range policies {
+		var definition string
+		if err = a.db.reader.QueryRowContext(r.Context(), "SELECT definition FROM warning_policies WHERE digest=?", digest).Scan(&definition); err != nil {
+			reply(w, nil, err)
+			return
+		}
+		policies[digest] = json.RawMessage(definition)
+	}
+	reply(w, object{"site": site, "mode": "shadow", "events": events, "policies": policies, "next_before": cursor}, nil)
+}
