@@ -20,6 +20,7 @@ All entries below require real measurements. Record board markings, bridge model
 ## Browser and storage
 
 - [ ] Install on an unconfigured N16R8 using Chrome and Edge. Try automatic and manual bootloader entry. Check unsupported browser, busy port, USB unplug and reconnect.
+- [ ] Keep a reporting station powered. Observe live MQTT ENV messages before **Connect USB**, during diagnostics and for three reporting intervals after **Disconnect**. Avoid saving, entering the bootloader or opening another serial tool. Check for uninterrupted readings with the same `session_id` and increasing `source_uptime_ms`.
 - [ ] Select a different target or flash capacity and verify no write. Reject altered images and stale or incompatible manifests.
 - [ ] Save settings, power-cycle and confirm operation. Verify no passwords appear in reads, monitor, browser storage or web requests. Confirm a sensor-only edit preserves both passwords.
 - [ ] Reject invalid settings, conflicting GPIOs and writes outside provisioning mode. Verify a BOOT hold unlocks without erasing and the window expires.

@@ -14,6 +14,10 @@ This standalone station sends MQTT v1 directly to Mosquitto. The browser install
 
 ## Update and recovery
 
+During diagnostics, **Disconnect** closes USB serial. A powered station should keep publishing. The page requests inactive DTR and RTS on open and before close. Some USB drivers change those lines themselves, so opening PuTTY can also reset the chip. Check for new readings on the server before opening another terminal.
+
+If reporting stops, close all serial tools, leave BOOT released and tap RESET/EN once. This preserves settings. If you see `ESP-ROM:esp32s3`, check the following `rst:` and `boot:` values. `SPI_FAST_FLASH_BOOT` means normal flash boot. `DOWNLOAD` indicates the ROM is waiting for a flash tool. See [Espressif's boot mode guide](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/advanced-topics/boot-mode-selection.html).
+
 The browser checks the ROM chip type and detected flash capacity. For an application update it reads the installed partition table, compares the full table SHA-256 with the release and checks the single factory application offset and capacity. It repeats the check at write time. An unknown layout blocks application updates. **Exit bootloader** returns to normal operation without writing. Factory installation overwrites the region from the bootloader through the application, including NVS.
 
 If automatic bootloader entry fails, hold BOOT, tap RESET/EN, release BOOT and retry the board check. After writing, tap RESET with BOOT released if necessary. If opening the bridge resets the chip, try the manual sequence while the browser attempts connection. Reconnect after a cable pull. If the application cannot boot after an interrupted write, try a compatible application update via the ROM bootloader first. A factory installation requires reconfiguration. There is a single app slot and no OTA or rollback.
