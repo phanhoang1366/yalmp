@@ -354,6 +354,19 @@ try {
           await check("android");
         }
       }
+      if (process.env.SW_SITES) {
+        await page
+          .getByRole("link", { name: "Site assessment", exact: true })
+          .click();
+        await page
+          .locator("#decision")
+          .getByText(/Shadow mode/)
+          .waitFor();
+        await page.locator("#contributions table").waitFor();
+        await page.locator("#sitePlot svg").waitFor();
+        await page.locator("#members a").first().waitFor();
+        await check("live-site");
+      }
       await page.getByRole("link", { name: "System", exact: true }).click();
       await page.getByText("Write failures").waitFor();
       await page.getByText("Missing source", { exact: true }).waitFor();

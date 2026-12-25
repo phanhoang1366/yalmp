@@ -1,3 +1,5 @@
+import { get, escapeText, table } from "./ui";
+import { WarningDashboard } from "./warnings";
 import { HistoryChart } from "./chart";
 import { renderSites, type Sites } from "./assessment";
 import { maintenanceLabel, management, type Maintenance } from "./maintenance";
@@ -109,13 +111,8 @@ const station = select("station");
 const overviewChart = new HistoryChart(el("overviewChart"), true);
 const detailChart = new HistoryChart(el("history"), false);
 const geography = new Geography();
+const warnings = new WarningDashboard();
 detailChart.onRange = () => geography.range(detailChart.seconds);
-const escapeText = (s: unknown) =>
-  String(s)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 const warn = (s: string) => '<span class="warn">' + escapeText(s) + "</span>";
 const when = (at: number | null) => (at ? local(at) : "Never");
 let receivedAt = Date.now();
@@ -144,30 +141,6 @@ document.addEventListener("click", (e) => {
 });
 const label = (s: string) =>
   s.charAt(0).toUpperCase() + s.slice(1).replaceAll("_", " ");
-const table = (headers: string[], rows: string[][], empty: string) =>
-  rows.length
-    ? "<table><thead><tr>" +
-      headers.map((h) => '<th scope="col">' + h + "</th>").join("") +
-      "</tr></thead><tbody>" +
-      rows
-        .map(
-          (row) =>
-            "<tr>" +
-            row
-              .map(
-                (v, i) =>
-                  '<td data-label="' +
-                  headers[i] +
-                  '"><div>' +
-                  v +
-                  "</div></td>",
-              )
-              .join("") +
-            "</tr>",
-        )
-        .join("") +
-      "</tbody></table>"
-    : empty;
 function pairs(items: Record<string, unknown>, prefix = ""): string {
   return Object.entries(items)
     .map(([k, v]) =>
@@ -397,7 +370,7 @@ function eventName(e: MotionEvent) {
 }
 function render() {
   const page = location.hash.split("/")[0].slice(1);
-  const view = ["system", "node"].includes(page) ? page : "overview";
+  const view = ["system", "node", "site"].includes(page) ? page : "overview";
   for (const link of document.querySelectorAll<HTMLAnchorElement>("nav a")) {
     const id = link.hash.slice(1);
     el(id).hidden = id !== view;
@@ -413,6 +386,7 @@ function render() {
       ? "Broker unavailable. Showing stored readings."
       : "";
   warning.hidden = !warning.textContent;
+  warnings.update(view, sites, nodes, failed);
   if (!stats) return;
   geography.update(view, nodes, stats.maps, stats.now, failed || !stats.mqtt);
   const focused = document.activeElement as HTMLElement;
@@ -434,6 +408,9 @@ function render() {
         "Messages/s since start": stats.messages_per_second.toFixed(2),
         Received: stats.received,
         Stored: stats.stored,
+        "Persistent session resumed": stats.mqtt_session_present,
+        "MQTT backpressure events": stats.mqtt_backpressure,
+        "Retrying a failed write": stats.write_retrying,
         Duplicates: stats.duplicates,
         "Identity conflicts": stats.conflicts,
         Malformed: stats.malformed,
@@ -489,7 +466,7 @@ function render() {
       ]),
       "No recorded events.",
     );
-    renderSites(el("sites"), failed ? undefined : sites);
+
     overviewChart.update(
       nodes.filter((n) => available(n).includes("peak_g")),
       sites?.sites.length ? [inclination] : [],
@@ -501,7 +478,7 @@ function render() {
       el("overview")
         .querySelectorAll("a")
         [focus]?.focus({ preventScroll: true });
-  } else {
+  } else if (view === "node") {
     options(
       station,
       nodes.map((n) => n.node),
@@ -578,17 +555,6 @@ function render() {
     restoreAge();
   }
 }
-async function get<T>(path: string, timeout = 8000): Promise<T> {
-  const controller = new AbortController(),
-    timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const r = await fetch("/api/v1/" + path, { signal: controller.signal });
-    if (!r.ok) throw Error();
-    return await r.json();
-  } finally {
-    clearTimeout(timer);
-  }
-}
 const inclination: [string, string, string, number] = [
   "inclination_deg",
   "Relative inclination (°)",
@@ -618,7 +584,9 @@ async function poll() {
     }
     events = await get<MotionEvent[]>("events");
     sites = s.sites_configured
-      ? await get<Sites>("sites").catch(() => undefined)
+      ? await get<Sites>(
+          location.hash.split("/")[0] === "#site" ? "sites?cached=1" : "sites",
+        ).catch(() => undefined)
       : { sites: [], assessments: {}, summaries: {}, at: s.now };
     nodes = list;
     stats = s;

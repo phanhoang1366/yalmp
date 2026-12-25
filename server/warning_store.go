@@ -14,6 +14,7 @@ import (
 type warningPolicy struct{ digest, definition string }
 
 func (a *app) policyFor(p warningProfile, v site) (warningPolicy, error) {
+	v.Timezone = "" // Display preferences must not reset warning candidates.
 	intervals := map[string]cadence{}
 	profiles := calibration.Catalog{}
 	for _, n := range v.Nodes {

@@ -5,14 +5,15 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>SlopeWatch</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/warnings.css" />
   </head>
   <body>
     <header>
       <div class="wrap">
         <strong>SlopeWatch</strong>
         <nav aria-label="Monitoring">
-          <a href="#overview">Overview</a><a href="#node">Node details</a
-          ><a href="#system">System</a>
+          <a href="#overview">Overview</a><a href="#site">Site assessment</a
+          ><a href="#node">Node details</a><a href="#system">System</a>
         </nav>
         <span id="sync" role="status">Connecting…</span>
       </div>
@@ -31,6 +32,53 @@
         <h2>Recent motion events</h2>
         <small>Observation times may differ from event times.</small>
         <div id="events">Loading events…</div>
+      </section>
+      <section id="site" hidden>
+        <div class="line">
+          <h1>Site assessment</h1>
+          <label
+            >Site
+            <select id="siteChoice"></select
+          ></label>
+        </div>
+        <p id="siteNotice" role="status"></p>
+        <div id="siteContent" hidden>
+          <div id="decision"></div>
+          <div id="contributions"></div>
+          <div id="timeline">
+            <div class="line">
+              <h2>Assessment history</h2>
+              <label
+                >Range
+                <select id="siteRange">
+                  <option value="5">5 min</option>
+                  <option value="15" selected>15 min</option>
+                  <option value="60">1 hour</option>
+                  <option value="360">6 hours</option>
+                  <option value="1440">24 hours</option>
+                </select></label
+              >
+            </div>
+            <div id="traceLegend" class="legend"></div>
+            <div
+              id="sitePlot"
+              class="plot"
+              tabindex="0"
+              role="group"
+              aria-label="Recorded assessment history. Use arrow keys to inspect samples and transitions."
+              aria-describedby="siteInspect"
+            ></div>
+            <output id="siteInspect"></output>
+            <small id="plotMessage" role="status"></small>
+          </div>
+          <h2>Warning transitions</h2>
+          <div id="transitions"></div>
+          <small id="eventMessage" role="status"></small>
+          <button type="button" id="newer" hidden>Latest transitions</button>
+          <button type="button" id="older" hidden>Earlier transitions</button>
+          <h2>Monitoring nodes</h2>
+          <div id="members"></div>
+        </div>
       </section>
       <section id="node" hidden>
         <div class="line">
@@ -79,6 +127,8 @@
       <section id="system" hidden>
         <h1>System</h1>
         <div id="stats">Loading service status…</div>
+        <h2>Experimental warnings</h2>
+        <div id="engine"></div>
       </section>
     </main>
     <script type="module" src="/main.ts"></script>

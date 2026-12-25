@@ -8,17 +8,20 @@ import (
 )
 
 type warningView struct {
-	Site    string `json:"site"`
-	Mode    string `json:"mode"`
-	Profile string `json:"profile"`
-	Version int    `json:"version"`
-	Since   int64  `json:"time_in_state_ms"`
+	Site    string       `json:"site"`
+	Name    string       `json:"name"`
+	Summary *siteSummary `json:"summary,omitempty"`
+	Mode    string       `json:"mode"`
+	Profile string       `json:"profile"`
+	Version int          `json:"version"`
+	Since   int64        `json:"time_in_state_ms"`
 	warningDecision
 	warningFrame
 }
 
 type warningSnapshot struct {
 	sites   map[string]*warningView
+	report  *siteReport
 	at      int64
 	failure string
 }
@@ -26,11 +29,14 @@ type warningSnapshot struct {
 // The scheduler is the sole owner of mutable timers. HTTP readers only
 // access immutable snapshots published after the corresponding commit.
 type warningService struct {
-	profile    warningProfile
-	policies   map[string]warningPolicy
-	checkpoint map[string]int64
-	published  atomic.Pointer[warningSnapshot]
-	previous   time.Time
+	profile      warningProfile
+	policies     map[string]warningPolicy
+	checkpoint   map[string]int64
+	published    atomic.Pointer[warningSnapshot]
+	previous     time.Time
+	lastCommit   atomic.Int64
+	lastSample   atomic.Int64
+	sampleErrors atomic.Int64
 }
 
 func (a *app) initWarnings(ctx context.Context, p warningProfile) error {
@@ -46,7 +52,7 @@ func (a *app) initWarnings(ctx context.Context, p warningProfile) error {
 			return e
 		}
 		w.policies[v.ID] = policy
-		snap.sites[v.ID] = &warningView{Site: v.ID, Mode: p.Mode, Profile: p.ID, Version: p.Version, warningDecision: warningDecision{confirmedWarning: saved}}
+		snap.sites[v.ID] = &warningView{Site: v.ID, Name: v.Name, Mode: p.Mode, Profile: p.ID, Version: p.Version, warningDecision: warningDecision{confirmedWarning: saved}}
 	}
 	w.published.Store(snap)
 	a.warnings = w
@@ -83,7 +89,7 @@ func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) erro
 	if err != nil {
 		return failed("evaluation_failed", err)
 	}
-	snap := &warningSnapshot{sites: map[string]*warningView{}, at: r.At}
+	snap := &warningSnapshot{sites: map[string]*warningView{}, at: r.At, report: r}
 	var changes []warningChange
 	for _, site := range r.Sites {
 		id := site.ID
@@ -91,7 +97,8 @@ func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) erro
 		prev := old.sites[id].warningDecision
 		frame := w.profile.evidence(r.Profile, r.SAI[id])
 		decision := w.profile.decide(prev, frame, policy.digest, reset)
-		view := &warningView{Site: id, Mode: w.profile.Mode, Profile: w.profile.ID, Version: w.profile.Version, warningDecision: decision, warningFrame: frame}
+		summary := r.Summaries[id]
+		view := &warningView{Site: id, Name: site.Name, Summary: &summary, Mode: w.profile.Mode, Profile: w.profile.ID, Version: w.profile.Version, warningDecision: decision, warningFrame: frame}
 		snap.sites[id] = view
 		kind := ""
 		switch {
@@ -112,6 +119,9 @@ func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) erro
 	for _, c := range changes {
 		w.checkpoint[c.view.Site] = r.At
 	}
+	if len(changes) > 0 {
+		w.lastCommit.Store(r.At)
+	}
 	w.published.Store(snap)
 	return nil
 }
@@ -128,6 +138,24 @@ func (a *app) runWarnings(ctx context.Context, done chan<- struct{}) {
 }
 
 func (w *warningService) loop(ctx context.Context, a *app, clock func() time.Time, ticks <-chan time.Time) {
+	samples := make(chan *warningSnapshot, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for snap := range samples {
+			write, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			err := a.db.sampleWarnings(write, snap)
+			cancel()
+			if err != nil {
+				w.sampleErrors.Add(1)
+				log.Printf("warning history sample: %v", err)
+			} else {
+				w.lastSample.Store(snap.at)
+			}
+		}
+	}()
+	defer func() { close(samples); <-done }()
+	var bucket int64 = -1
 	for {
 		// Never use a tick buffered before an evaluator stall as the clock.
 		tick, cancel := context.WithTimeout(ctx, time.Duration(w.profile.Stall)*time.Millisecond)
@@ -135,6 +163,16 @@ func (w *warningService) loop(ctx context.Context, a *app, clock func() time.Tim
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			log.Printf("shadow evaluation: %v", err)
+		}
+		// Only committed snapshots enter history. Sampling cannot stall the
+		// scheduler, alter a candidate or publish a speculative transition.
+		if snap := w.published.Load(); err == nil && snap.at/sampleInterval != bucket {
+			bucket = snap.at / sampleInterval
+			select {
+			case samples <- snap:
+			default:
+				w.sampleErrors.Add(1)
+			}
 		}
 		select {
 		case <-ctx.Done():

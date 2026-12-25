@@ -10,17 +10,20 @@ import (
 // Unavailable measurements and scores encode as null. Durations are in
 // milliseconds and cover only observed, eligible time.
 type saiMetric struct {
-	Value     *float64 `json:"value"`
-	Unit      string   `json:"unit"`
-	Score     *float64 `json:"score"`
-	Available bool     `json:"available"`
-	Quality   string   `json:"quality"`
-	At        int64    `json:"at,omitempty"`
-	Window    int64    `json:"window_s,omitempty"`
-	Samples   int      `json:"samples"`
-	Coverage  *float64 `json:"coverage,omitempty"`
-	Eligible  int64    `json:"eligible_ms,omitempty"`
-	Active    *int64   `json:"active_ms,omitempty"`
+	// Soil subcomponents are shown independently under one selected source.
+	PartWeight       float64  `json:"component_weight,omitempty"`
+	PartContribution *float64 `json:"component_contribution,omitempty"`
+	Value            *float64 `json:"value"`
+	Unit             string   `json:"unit"`
+	Score            *float64 `json:"score"`
+	Available        bool     `json:"available"`
+	Quality          string   `json:"quality"`
+	At               int64    `json:"at,omitempty"`
+	Window           int64    `json:"window_s,omitempty"`
+	Samples          int      `json:"samples"`
+	Coverage         *float64 `json:"coverage,omitempty"`
+	Eligible         int64    `json:"eligible_ms,omitempty"`
+	Active           *int64   `json:"active_ms,omitempty"`
 }
 type saiFeature struct {
 	// Preserve the exact acquisition behind the selected measurement.
@@ -79,7 +82,7 @@ func missingMetric(key, reason string) saiMetric {
 func (p saiProfile) missing(key, reason string) saiFeature {
 	f := saiFeature{saiMetric: missingMetric(key, reason), Weight: p.Weights[key]}
 	if key == "S" {
-		f.Parts = map[string]saiMetric{"level": missingMetric("S_level", reason), "trend": missingMetric("S_trend", reason)}
+		f.Parts = p.soilParts(missingMetric("S_level", reason), missingMetric("S_trend", reason))
 	}
 	return f
 }
@@ -160,10 +163,23 @@ func (p saiProfile) feature(key string, m saiMetric) saiFeature {
 	}
 	return f
 }
+func (p saiProfile) soilParts(level, trend saiMetric) map[string]saiMetric {
+	level.PartWeight = p.Weights["S"] * p.LevelFraction
+	trend.PartWeight = p.Weights["S"] * (1 - p.LevelFraction)
+	if level.Available {
+		points := *level.Score * level.PartWeight
+		level.PartContribution = &points
+		if trend.Available {
+			points := *trend.Score * trend.PartWeight
+			trend.PartContribution = &points
+		}
+	}
+	return map[string]saiMetric{"level": level, "trend": trend}
+}
 func (p saiProfile) soilFeature(level, trend saiMetric, cal *calibration.Profile) saiFeature {
 	f := p.missing("S", level.Quality)
 	f.Calibration = cal
-	f.Parts = map[string]saiMetric{"level": level, "trend": trend}
+	f.Parts = p.soilParts(level, trend)
 	f.At, f.Value, f.Samples = level.At, level.Value, level.Samples
 	if !level.Available {
 		return f

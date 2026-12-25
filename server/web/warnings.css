@@ -1,0 +1,346 @@
+:root {
+  --watch: #805b00;
+  --orange: #ab4100;
+  --critical: #b51d31;
+  --partial: #455d91;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --watch: #edd16c;
+    --orange: #ffac69;
+    --critical: #ff91a0;
+    --partial: #a9c1ff;
+  }
+}
+.NORMAL {
+  color: var(--accent);
+}
+.WATCH {
+  color: var(--watch);
+}
+.WARNING {
+  color: var(--orange);
+}
+.CRITICAL {
+  color: var(--critical);
+}
+.UNASSESSED {
+  color: var(--muted);
+}
+#site,
+#sites,
+#engine {
+  overflow-wrap: anywhere;
+}
+#site p {
+  margin: 0.5rem 0;
+}
+#siteNotice:empty {
+  display: none;
+}
+#siteNotice {
+  color: var(--warn);
+  font-weight: 600;
+}
+#siteChoice {
+  min-width: 0;
+  max-width: min(55vw, 30rem);
+}
+#sites h2 {
+  margin-bottom: 0.1rem;
+}
+.siteRow,
+.decisionGrid,
+.decisionTimes,
+.member,
+#transitions > details > summary {
+  display: grid;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+}
+.siteRow {
+  grid-template-columns: 1fr 0.82fr 1fr 1.25fr;
+  border-bottom: 1px solid var(--line);
+  padding: 1rem 0;
+  font-size: 0.95rem;
+}
+.siteRow h3 {
+  font-size: 1.05rem;
+  line-height: 1.4;
+  margin: 0 0 0.25rem;
+}
+.siteRow > div:last-child > a {
+  display: block;
+  margin-top: 0.3rem;
+}
+.decisionTimes button.entry {
+  padding: 0;
+  border: none;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.decisionGrid {
+  border-block: 1px solid var(--line);
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  padding: 1rem 0;
+}
+.decisionGrid h2 {
+  margin: 0.35rem 0;
+  font-size: 1.55rem;
+}
+.decisionGrid p {
+  max-width: 54ch;
+}
+.scoreLine {
+  font-size: 1.06rem;
+}
+.scoreLine b {
+  font-size: 1.2rem;
+}
+.decisionGrid details,
+#members details,
+#site details details {
+  border: 0;
+  padding: 0;
+}
+.decisionGrid summary,
+#site details details summary {
+  font-weight: 500;
+  font-size: 0.92rem;
+  color: var(--accent);
+  padding: 0.35rem 0;
+}
+.nextStep {
+  min-height: 5rem;
+  padding-top: 0.7rem;
+}
+.candidate {
+  padding-bottom: 0.3rem;
+}
+.candidate > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  flex-wrap: wrap;
+}
+.candidate progress {
+  display: block;
+  width: 100%;
+  height: 0.75rem;
+  accent-color: var(--accent);
+  margin: 0.25rem 0;
+}
+.decisionTimes {
+  grid-template-columns: 1fr 1fr 1.2fr;
+  margin: 0.9rem 0;
+  font-size: 0.94rem;
+}
+#decision > details {
+  margin-top: 0.75rem;
+}
+#contributions h2 {
+  margin-bottom: 0.15rem;
+}
+#site table {
+  margin: 0.6rem 0;
+}
+#site meter {
+  display: block;
+  width: 100%;
+  height: 0.65rem;
+  appearance: none;
+  background: var(--tint);
+  border: none;
+}
+#site meter::-webkit-meter-bar {
+  background: var(--tint);
+  border: 0;
+  border-radius: 0;
+}
+#site meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+#site meter::-moz-meter-bar {
+  background: var(--accent);
+}
+#site pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#site ul {
+  padding-left: 1.25rem;
+}
+#timeline .line {
+  justify-content: space-between;
+  margin: 1.8rem 0 0.4rem;
+}
+#timeline h2 {
+  margin: 0;
+}
+#sitePlot {
+  margin: 0.4rem 0 0;
+  min-height: 234px;
+}
+#sitePlot svg {
+  height: 234px;
+}
+#sitePlot .strip {
+  fill: currentColor;
+  opacity: 0.14;
+}
+#sitePlot .bandLabel,
+#sitePlot .mark {
+  fill: currentColor;
+  font-weight: 600;
+}
+#sitePlot .marker {
+  stroke: var(--muted);
+  stroke-dasharray: 2 3;
+}
+#sitePlot .cursor {
+  stroke: var(--ink);
+}
+#sitePlot .SAI {
+  stroke: var(--accent);
+}
+#sitePlot .Observed {
+  stroke: var(--partial);
+  stroke-dasharray: 6 5;
+}
+.partialKey {
+  color: var(--partial);
+}
+#siteInspect {
+  min-height: 2em;
+}
+#transitions > details > summary {
+  grid-template-columns: 1.2fr 1.1fr 1.25fr 1.1fr 0.75fr;
+  font-size: 0.92rem;
+  font-weight: 400;
+  padding-left: 1.35rem;
+  position: relative;
+  list-style: none;
+}
+#transitions > details > summary::-webkit-details-marker {
+  display: none;
+}
+#transitions > details > summary::before {
+  content: "▸";
+  position: absolute;
+  top: 0.48rem;
+  left: 0;
+  color: var(--accent);
+}
+#transitions > details[open] > summary::before {
+  content: "▾";
+}
+#transitions > details[open] > summary {
+  background: var(--tint);
+}
+#transitions > details > summary strong {
+  white-space: nowrap;
+}
+#older,
+#newer {
+  margin: 0.6rem 0.75rem 0 0;
+}
+.member {
+  border-top: 1px solid var(--line);
+  grid-template-columns: 1fr 2fr;
+  padding: 0.4rem 0;
+}
+.member summary {
+  color: var(--accent);
+  font-weight: 500;
+}
+.member h2 {
+  display: none;
+}
+.member .assessments {
+  font-size: 0.92rem;
+}
+@media (min-width: 761px) {
+  #site th:nth-child(1) {
+    width: 22%;
+  }
+  #site th:nth-child(2) {
+    width: 24%;
+  }
+  #site th:nth-child(4) {
+    width: 21%;
+  }
+  #site th:nth-child(5) {
+    width: 20%;
+  }
+}
+@media (max-width: 930px) {
+  .siteRow,
+  #transitions > details > summary {
+    grid-template-columns: 1fr 1fr;
+  }
+  .decisionTimes {
+    grid-template-columns: 1fr 1fr;
+  }
+  .decisionTimes div:last-child {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 760px) {
+  .member,
+  .decisionGrid,
+  .decisionTimes {
+    grid-template-columns: 1fr;
+  }
+  .decisionGrid {
+    gap: 1rem;
+  }
+  .member {
+    gap: 0;
+    padding-top: 0.8rem;
+  }
+  .siteRow {
+    column-gap: 0.8rem;
+  }
+  .siteRow > div:last-child {
+    grid-column: 1/-1;
+  }
+  #contributions td,
+  #transitions td {
+    grid-template-columns: 30% minmax(0, 1fr);
+  }
+  #siteInspect {
+    min-height: 5em;
+  }
+  #siteChoice {
+    max-width: 74vw;
+  }
+  #sitePlot {
+    touch-action: pan-y;
+  }
+}
+@media (max-width: 480px) {
+  nav a {
+    font-size: 0.85rem;
+    letter-spacing: -0.015em;
+  }
+  .siteRow {
+    grid-template-columns: 1fr 1fr;
+  }
+  .siteRow > div:nth-child(3) {
+    grid-column: 1/-1;
+  }
+  #transitions > details > summary {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+  .candidate span {
+    font-size: 0.9rem;
+  }
+}
+@media (max-width: 365px) {
+  nav {
+    display: grid;
+    grid-template-columns: auto auto;
+  }
+}

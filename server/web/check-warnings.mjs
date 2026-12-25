@@ -1,0 +1,369 @@
+import { chromium } from "playwright-core";
+import { strict as assert } from "node:assert";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { scenario, trace, partial } from "./warning-fixtures.mjs";
+
+// Serve only built assets and synthetic responses. No external connections.
+const origin = "https://slopewatch.example.test";
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  for (const width of [1366, 768, 375])
+    for (const colorScheme of ["light", "dark"]) {
+      const page = await browser.newPage({
+        viewport: { width, height: width === 375 ? 667 : 900 },
+        colorScheme,
+        hasTouch: width === 375,
+        timezoneId: "America/New_York",
+        reducedMotion: "reduce",
+      });
+      page.setDefaultTimeout(7000);
+      const errors = [];
+      page.on("pageerror", (e) => {
+        console.error(e);
+        errors.push(e);
+      });
+      const { sites, warnings, east, history, candidate } = scenario();
+      let failure = false,
+        block,
+        release;
+      const system = {
+        now: warnings.now,
+        sites_configured: true,
+        uptime_s: 12,
+        mqtt: true,
+        messages_per_second: 2,
+        database_bytes: 1024,
+        maps: {},
+        mqtt_session_present: true,
+        mqtt_backpressure: 0,
+      };
+      let pending = 0,
+        overlap = false,
+        gate;
+      await page.route("**/*", async (route) => {
+        const u = new URL(route.request().url());
+        if (u.origin !== origin) return route.abort();
+        if (
+          u.pathname === "/" ||
+          /^\/assets\/[a-zA-Z0-9_.-]+$/.test(u.pathname)
+        )
+          return route.fulfill({
+            path: fileURLToPath(
+              new URL(
+                "dist" + (u.pathname === "/" ? "/index.html" : u.pathname),
+                import.meta.url,
+              ),
+            ),
+          });
+        const q = u.searchParams;
+        let json = [];
+        switch (u.pathname.slice("/api/v1/".length)) {
+          case "warnings":
+            if (++pending > 1) overlap = true;
+            if (gate) await gate;
+            pending--;
+            if (failure) return route.fulfill({ status: 503 });
+            json = warnings;
+            break;
+          case "sites":
+            json = sites;
+            break;
+          case "system":
+            json = system;
+            break;
+          case "warnings/history":
+            json =
+              q.get("site") === "east" && !q.has("before")
+                ? history
+                : { site: q.get("site"), events: [], policies: {} };
+            break;
+          case "warnings/timeline":
+            if (block && q.get("site") === "east") await block;
+            json = trace(q);
+            break;
+        }
+        return route.fulfill({ json });
+      });
+      const text = async (id) => page.locator(id).innerText();
+      const wait = async (id, str) =>
+        page.locator(id).getByText(str).first().waitFor();
+      const refresh = async () => {
+        const done = page.waitForResponse(
+          (r) => r.url() === origin + "/api/v1/warnings",
+        );
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await done;
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        );
+      };
+      const check = async (label) => {
+        assert.deepEqual(errors, []);
+        assert.deepEqual(
+          await page.evaluate(() =>
+            [
+              ...document.querySelectorAll(
+                "body,nav,#site,#site table,#sitePlot",
+              ),
+            ]
+              .filter((e) => e.scrollWidth > e.clientWidth + 1)
+              .map((e) => e.id || e.tagName),
+          ),
+          [],
+          label,
+        );
+        await page.screenshot({
+          path: join(tmpdir(), `c322-${width}-${colorScheme}-${label}.png`),
+          fullPage: true,
+        });
+      };
+      await page.goto(origin + "/#site/east");
+      await wait("#decision", "64.5 / 100");
+      await page.locator("#sitePlot .Observed").waitFor({ state: "attached" });
+      await page.locator("#transitions summary").first().waitFor();
+      assert.match(await text("#decision"), /12 \/ 15 s eligible/);
+      assert.match(await text("#contributions"), /26.25 \/ 35/);
+      assert.match(await text("#contributions"), /3\.20 pp\/min/);
+      assert.match(await text("#contributions"), /Provisional calibration/);
+      assert.match(await text("#traceLegend"), /Asia\/(Ho_Chi_Minh|Saigon)/);
+      assert(
+        (await page.locator("#sitePlot .SAI").getAttribute("d")).split("M")
+          .length >= 4,
+        "gap bridged",
+      );
+      await check("complete");
+      const contrast = await page.evaluate(() => {
+        const lum = (rgb) =>
+          rgb
+            .match(/\d+/g)
+            .map(Number)
+            .slice(0, 3)
+            .map((n) => n / 255)
+            .reduce(
+              (sum, n, i) =>
+                sum +
+                [0.2126, 0.7152, 0.0722][i] *
+                  (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4),
+              0,
+            );
+        const bg = lum(
+          getComputedStyle(document.documentElement).backgroundColor,
+        );
+        return ["UNASSESSED", "NORMAL", "WATCH", "WARNING", "CRITICAL"].map(
+          (name) => {
+            const sample = document.createElement("span");
+            sample.className = name;
+            document.body.append(sample);
+            const fg = lum(getComputedStyle(sample).color);
+            sample.remove();
+            return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+          },
+        );
+      });
+      assert(
+        contrast.every((c) => c >= 4.5),
+        contrast.join(", "),
+      );
+      await page.locator("#sitePlot").press("ArrowRight");
+      assert.match(await text("#siteInspect"), /SAI/);
+      if (width === 375) await page.locator("#sitePlot").tap();
+      else await page.locator("#sitePlot").hover();
+      assert.match(await text("#siteInspect"), /coverage/);
+      await page.locator("#decision .entry").press("Enter");
+      const detail = await text("#transitions");
+      assert.match(detail, /old-warning v2/);
+      assert.match(detail, /old-scoring v3/);
+      assert.match(detail, /threshold 1.7°/);
+      await page.locator("#decision [data-key=checks]>summary").click();
+      candidate.eligible_ms = 13000;
+      await refresh();
+      await wait("#decision", "13 / 15 s eligible");
+      partial(east);
+      await refresh();
+      await wait("#decision", "33.0 points");
+      assert.match(await text("#decision"), /33.0–63.0/);
+      assert.match(await text("#decision"), /70% evidence coverage/);
+      assert.doesNotMatch(await text("#decision"), /47.1|33.0 \/ 100/);
+      assert.equal(
+        await page.locator("#decision progress").getAttribute("value"),
+        "8000",
+      );
+      assert.equal(
+        await page.locator("#decision [data-key=checks][open]").count(),
+        1,
+      );
+      assert.equal(await page.locator("#transitions>details[open]").count(), 1);
+      await check("partial");
+      await page.locator("#older").click();
+      await wait("#transitions", "No confirmed transitions");
+      await page.locator("#newer").click();
+      await page.locator("#transitions summary").first().waitFor();
+      if (width === 1366 && colorScheme === "light") {
+        let resume;
+        gate = new Promise((resolve) => (resume = resolve));
+        const waiting = page.waitForRequest(
+          (r) => r.url() === origin + "/api/v1/warnings",
+        );
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await waiting;
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await wait("#decision", "Progress unavailable");
+        assert.equal(await page.locator("#decision progress").count(), 0);
+        resume();
+        gate = null;
+        await wait("#decision", "8 / 10 s eligible");
+        east.state = "NORMAL";
+        east.quality = "good";
+        east.candidates = [
+          {
+            ...candidate,
+            rule: "score_watch",
+            target: "WATCH",
+            required_ms: 30000,
+          },
+        ];
+        await refresh();
+        await wait("#decision", "WATCH candidate");
+        assert.match(await text("#decision"), /NORMAL/);
+        east.candidates = [];
+        east.resets = [{ rule: "score_watch", reason: "observation_gap" }];
+        await refresh();
+        await wait("#decision", "Interrupted");
+        assert.equal(await page.locator("#decision progress").count(), 0);
+        east.resets = [];
+        east.candidates = [
+          {
+            ...candidate,
+            rule: "inclination_critical",
+            node: "duo-s-01",
+            target: "CRITICAL",
+            eligible_ms: 3000,
+            required_ms: 10000,
+          },
+        ];
+        // Actual observed points can be far below the score gate on a
+        // movement override. The browser must not veto a backend candidate.
+        east.assessment.observed_contribution = 35;
+        east.assessment.lower_bound = 35;
+        east.assessment.upper_bound = 65;
+        Object.assign(east.assessment.features.T, {
+          score: 100,
+          value: 5.1,
+          contribution: 35,
+        });
+        for (const k of ["D", "V"])
+          Object.assign(east.assessment.features[k], {
+            score: 0,
+            value: 0,
+            contribution: 0,
+          });
+        east.movement[0].inclination_deg = 5.1;
+        await refresh();
+        await wait("#decision", "Movement override · 5.10°");
+        east.state = "CRITICAL";
+        east.candidates = [
+          {
+            ...candidate,
+            rule: "recovery_confirmed",
+            target: "WARNING",
+            eligible_ms: 84000,
+            required_ms: 120000,
+          },
+        ];
+        east.blocked = [];
+        await refresh();
+        await wait("#decision", "Recovery to WARNING");
+        east.candidates = [];
+        east.blocked = ["displacement_persists:duo-s-01"];
+        east.supported = false;
+        await refresh();
+        await wait("#decision", "Recovery blocked");
+        east.assessment.disagreements = [
+          {
+            feature: "T",
+            comparison_group: "mount",
+            low_node: "duo-s-01",
+            high_node: "probe-01",
+            points: 28,
+          },
+        ];
+        await refresh();
+        await wait("#members", "differ by 28.0");
+        east.assessment.disagreements = [];
+        east.assessment.reasons = ["T:delayed", "unexpected_reason"];
+        east.summary.state = "available";
+        east.summary.missing_environment = false;
+        await refresh();
+        await wait("#decision", "Delayed observations excluded");
+        east.summary.state = "paused";
+        east.summary.eligible = 0;
+        east.summary.maintenance = 2;
+        east.quality = "paused";
+        await refresh();
+        await wait("#decision", "Monitoring is paused");
+        warnings.error = "persistence_failed";
+        await refresh();
+        await wait("#decision", "Decision could not be saved");
+        warnings.error = "";
+      }
+      east.state = "WARNING";
+      east.supported = false;
+      east.quality = "unavailable";
+      east.assessment.available_weight = 0;
+      east.assessment.status = "unavailable";
+      east.candidates = [];
+      east.summary.state = "unavailable";
+      await refresh();
+      await wait("#decision", "WARNING · Retained");
+      await wait("#decision", "SAI unavailable");
+      failure = true;
+      await refresh();
+      await wait("#decision", "Progress unavailable");
+      assert.match(await text("#decision"), /WARNING · Retained/);
+      assert.doesNotMatch(await text("#decision"), /NORMAL/);
+      failure = false;
+      await refresh();
+      block = new Promise((resolve) => (release = resolve));
+      await page.selectOption("#siteRange", "1440");
+      await page.selectOption("#siteChoice", "west");
+      release();
+      block = undefined;
+      await wait("#decision", "UNASSESSED");
+      await wait("#plotMessage", "No recorded live assessments");
+      assert.doesNotMatch(await text("#site"), /duo-s-01|old-warning|64.5/);
+      await page.reload();
+      await wait("#decision", "UNASSESSED");
+      assert.equal(await page.inputValue("#siteChoice"), "west");
+      assert.equal(await page.inputValue("#siteRange"), "1440");
+      await page.locator("nav a[href='#overview']").click();
+      await wait("#sites", "WARNING · Retained");
+      assert.doesNotMatch(await text("#sites"), /3\.00°/);
+      await check("overview");
+      await page.locator("nav a[href='#system']").click();
+      await wait("#engine", "Shadow mode");
+      if (width === 375 && colorScheme === "dark") {
+        sites.sites = [];
+        warnings.sites = {};
+        await page.goto(origin + "/#site/missing");
+        await page.reload();
+        await wait("#siteNotice", "No sites configured");
+      }
+      assert.deepEqual(errors, []);
+      assert(!overlap);
+      await page.close();
+      console.log(width, colorScheme, "passed");
+    }
+} finally {
+  await browser.close();
+}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 // History and administrative reads can use every committed observation.
@@ -37,9 +38,10 @@ type member struct {
 	ComparisonGroup string `json:"comparison_group,omitempty"`
 }
 type site struct {
-	ID    string   `json:"id"`
-	Name  string   `json:"name"`
-	Nodes []member `json:"nodes"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Timezone string   `json:"timezone,omitempty"`
+	Nodes    []member `json:"nodes"`
 }
 type inventory struct {
 	Settings settings `json:"settings"`
@@ -75,6 +77,11 @@ func loadSites(path string) (inventory, error) {
 			return c, errors.New("invalid or duplicate site")
 		}
 		ids[v.ID] = true
+		if v.Timezone != "" {
+			if _, err := time.LoadLocation(v.Timezone); err != nil || v.Timezone == "Local" {
+				return c, errors.New("invalid site timezone")
+			}
+		}
 		for _, n := range v.Nodes {
 			if n.ComparisonGroup != "" && !nodeID.MatchString(n.ComparisonGroup) {
 				return c, errors.New("invalid comparison group")
@@ -137,6 +144,15 @@ func portable(ctx context.Context, tx *sql.Tx, node string, from, t int64) (bool
 	return yes, e
 }
 func (a *app) sites(w http.ResponseWriter, r *http.Request) {
+	// Reuse the evaluator's immutable report for dashboard node details.
+	// Other consumers can still explicitly ask for an immediate assessment.
+	if r.URL.Query().Get("cached") == "1" && a.warnings != nil {
+		snap := a.warnings.published.Load()
+		if age := now() - snap.at; snap.report != nil && age >= 0 && age <= a.warnings.profile.Stall {
+			reply(w, snap.report, nil)
+			return
+		}
+	}
 	v, e := a.siteSnapshot(r.Context(), now())
 	reply(w, v, e)
 }

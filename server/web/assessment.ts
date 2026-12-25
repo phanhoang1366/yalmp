@@ -50,7 +50,12 @@ type Sensor = {
   continuous_s?: number;
   lower_bound?: boolean;
 } & Partial<Record<"10m" | "1h" | "6h" | "24h", Period>>;
-type Site = { id: string; name: string; nodes: { id: string }[] };
+export type Site = {
+  id: string;
+  name: string;
+  timezone?: string;
+  nodes: { id: string; role?: string; comparison_group?: string }[];
+};
 type Summary = {
   state: string;
   eligible: number;
@@ -108,6 +113,23 @@ function siteHeading(root: HTMLElement, data: Sites, site: Site) {
   note.className = "siteNote";
   state.textContent = "Assessment " + s.state;
   note.append(state);
+  const reason = siteReason(data, site);
+  note.append(" · " + reason);
+  if (s.state === "unavailable" && s.last_valid_at) {
+    const last = document.createElement("small");
+    last.textContent =
+      "Last valid measurement " +
+      elapsed((data.at - s.last_valid_at) / 1000) +
+      " ago";
+    last.title = local(s.last_valid_at);
+    note.append(last);
+  }
+  root.append(note);
+}
+
+export function siteReason(data: Sites, site: Site) {
+  const s = data.summaries[site.id];
+  if (!s || s.state === "available") return "";
   const members = site.nodes.map((n) => data.assessments[n.id]);
   const usable = members.filter(
     (n) => n.eligible && n.connectivity !== "Disconnected",
@@ -187,17 +209,7 @@ function siteHeading(root: HTMLElement, data: Sites, site: Site) {
   else if (s.reporting < s.eligible)
     reason = "Some nodes lack recent diagnostics.";
   else reason = "Some measurements are unavailable.";
-  note.append(" · " + reason);
-  if (s.state === "unavailable" && s.last_valid_at) {
-    const last = document.createElement("small");
-    last.textContent =
-      "Last valid measurement " +
-      elapsed((data.at - s.last_valid_at) / 1000) +
-      " ago";
-    last.title = local(s.last_valid_at);
-    note.append(last);
-  }
-  root.append(note);
+  return reason;
 }
 const pct = (x: number) => (x * 100).toFixed(1) + "%";
 const span = (s: number) =>
@@ -222,7 +234,12 @@ function measure(
     ? label(q.state)
     : (signed && n > 0 ? "+" : "") + n.toFixed(precision) + unit;
 }
-export function renderSites(root: HTMLElement, data?: Sites, node?: string) {
+export function renderSites(
+  root: HTMLElement,
+  data?: Sites,
+  node?: string,
+  stamp = local,
+) {
   root.replaceChildren();
   if (!data) {
     if (!node) root.textContent = "Site measurements unavailable.";
@@ -267,7 +284,7 @@ export function renderSites(root: HTMLElement, data?: Sites, node?: string) {
           "Reference roll / pitch",
           b.roll_deg.toFixed(2) + "° / " + b.pitch_deg.toFixed(2) + "°",
         );
-        row("Baseline " + b.revision, local(b.established_at));
+        row("Baseline " + b.revision, stamp(b.established_at));
         row(
           "Acquisition",
           b.samples +

@@ -40,7 +40,8 @@ func (a *app) currentWarnings(w http.ResponseWriter, r *http.Request) {
 		}
 		sites[id] = v
 	}
-	reply(w, object{"mode": svc.profile.Mode, "profile": svc.profile, "now": t, "evaluated_at": snap.at, "error": failure, "sites": sites}, nil)
+	reply(w, object{"mode": svc.profile.Mode, "profile": svc.profile, "now": t, "evaluated_at": snap.at, "error": failure, "sites": sites,
+		"last_commit_at": svc.lastCommit.Load(), "last_sample_at": svc.lastSample.Load(), "sample_errors": svc.sampleErrors.Load(), "sample_interval_ms": sampleInterval, "retention_days": a.db.days}, nil)
 }
 
 func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {
