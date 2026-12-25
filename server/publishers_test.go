@@ -217,14 +217,14 @@ func TestSourceRequiredOnEveryTopic(t *testing.T) {
 			suffix = s.kind
 		}
 		delete(m, "source")
-		a.ingest(prefix+"/"+s.node+"/"+suffix, []byte(encode(m)))
+		a.ingest(prefix+"/"+s.node+"/"+suffix, []byte(encode(m)), nil)
 	}
 	bad, err := os.ReadFile("../common/fixtures/mqtt_missing_source.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.ingest(prefix+"/missing-source/telemetry/environment", bad)
-	a.ingest(prefix+"/a/meta", []byte(`{"node_id":"a","schema_version":1,"source":false}`))
+	a.ingest(prefix+"/missing-source/telemetry/environment", bad, nil)
+	a.ingest(prefix+"/a/meta", []byte(`{"node_id":"a","schema_version":1,"source":false}`), nil)
 	var stats map[string]any
 	if err = json.Unmarshal([]byte(request(t, a, "system", 200)), &stats); err != nil || len(a.queue) != 0 ||
 		stats["missing_source"] != float64(len(files)+1) || stats["invalid_source"] != 1.0 || stats["malformed"] != float64(len(files)+2) {

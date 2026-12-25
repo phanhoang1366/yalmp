@@ -25,6 +25,9 @@ type stats struct {
 	missingSources, invalidSources                                                                                        atomic.Int64
 	received, stored, duplicates, conflicts, expired, malformed, unsupported, mismatch, rejected, failures, connectErrors atomic.Int64
 	online                                                                                                                atomic.Bool
+	resumed                                                                                                               atomic.Bool
+	backpressure                                                                                                          atomic.Int64
+	retrying                                                                                                              atomic.Bool
 	start                                                                                                                 time.Time
 }
 type app struct {
@@ -40,132 +43,11 @@ type app struct {
 	db        *store
 	stats
 	prefix  string
-	queue   chan sample
+	queue   chan delivery
 	gate    sync.RWMutex
 	stopped bool
 }
 
-func (a *app) ingest(topic string, b []byte) {
-	a.gate.RLock()
-	defer a.gate.RUnlock()
-	a.received.Add(1)
-	if a.stopped || len(b) > 32768 {
-		a.rejected.Add(1)
-		return
-	}
-	s, e := decode(a.prefix, topic, b, now())
-	switch e {
-	case missingSource:
-		a.missingSources.Add(1)
-		a.malformed.Add(1)
-	case invalidSource:
-		a.invalidSources.Add(1)
-		a.malformed.Add(1)
-	case unsupported:
-		a.unsupported.Add(1)
-	case mismatch:
-		a.mismatch.Add(1)
-	case nil:
-		select {
-		case a.queue <- s:
-		default:
-			a.rejected.Add(1)
-		}
-	default:
-		a.malformed.Add(1)
-	}
-}
-func (a *app) write(done chan struct{}) {
-	defer close(done)
-	cleanup := time.NewTicker(10 * time.Second)
-	defer cleanup.Stop()
-	flush := time.NewTicker(250 * time.Millisecond)
-	defer flush.Stop()
-	batch := make([]sample, 0, 64)
-	commit := func() {
-		if len(batch) == 0 {
-			return
-		}
-		c, e := a.db.batch(batch)
-		if e != nil {
-			a.failures.Add(1)
-			a.rejected.Add(int64(len(batch)))
-			log.Print("SQLite batch failed")
-		} else {
-			a.stored.Add(c.stored)
-			a.duplicates.Add(c.duplicates)
-			a.conflicts.Add(c.conflicts)
-			a.expired.Add(c.expired)
-		}
-		batch = batch[:0]
-	}
-	for {
-		select {
-		case s, ok := <-a.queue:
-			if !ok {
-				commit()
-				return
-			}
-			batch = append(batch, s)
-			if len(batch) == cap(batch) {
-				commit()
-			}
-		case <-flush.C:
-			commit()
-		case <-cleanup.C:
-			if a.db.prune(now()) != nil {
-				a.failures.Add(1)
-			}
-		}
-	}
-}
-func (a *app) broker(ctx context.Context, opts *mqtt.ClientOptions) {
-	topics := map[string]byte{}
-	for _, suffix := range []string{"meta", "status", "diagnostics", "telemetry/+"} {
-		topics[a.prefix+"/+/"+suffix] = 1
-	}
-	opts.SetDefaultPublishHandler(func(_ mqtt.Client, m mqtt.Message) { a.ingest(m.Topic(), m.Payload()) })
-	opts.SetAutoReconnect(false).SetCleanSession(true).SetConnectTimeout(5 * time.Second).SetWriteTimeout(5 * time.Second).SetProtocolVersion(4)
-	delay := time.Second
-	for ctx.Err() == nil {
-		lost := make(chan struct{}, 1)
-		opts.SetConnectionLostHandler(func(mqtt.Client, error) { lost <- struct{}{} })
-		client := mqtt.NewClient(opts)
-		token := client.Connect()
-		if token.WaitTimeout(7*time.Second) && token.Error() == nil {
-			token = client.SubscribeMultiple(topics, nil)
-			if token.WaitTimeout(5*time.Second) && token.Error() == nil && granted(token, len(topics)) {
-				delay = time.Second
-				a.online.Store(true)
-				select {
-				case <-ctx.Done():
-				case <-lost:
-				}
-				a.online.Store(false)
-			}
-		}
-		client.Disconnect(250)
-		if ctx.Err() != nil {
-			return
-		}
-		a.connectErrors.Add(1)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
-		delay = min(60*time.Second, delay*2)
-	}
-}
-func granted(token mqtt.Token, n int) bool {
-	result := token.(*mqtt.SubscribeToken).Result()
-	for _, q := range result {
-		if q == 128 {
-			return false
-		}
-	}
-	return len(result) == n
-}
 func env(k, fallback string) string {
 	if s := os.Getenv("SW_" + k); s != "" {
 		return s
@@ -202,7 +84,7 @@ func main() {
 		log.Fatal(e)
 	}
 	defer db.close()
-	a := &app{db: db, prefix: prefix, queue: make(chan sample, 512), stats: stats{start: time.Now()}}
+	a := &app{db: db, prefix: prefix, queue: make(chan delivery, 512), stats: stats{start: time.Now()}}
 	a.inventory, e = loadSites(env("SITES", ""))
 	if e != nil {
 		log.Fatalf("SW_SITES: %v", e)
@@ -268,7 +150,7 @@ func main() {
 	}
 	warningsDone := make(chan struct{})
 	go a.runWarnings(ctx, warningsDone)
-	go a.write(done)
+	go a.write(ctx, done, a.db.batch)
 	disconnected := make(chan struct{})
 	go func() { defer close(disconnected); a.broker(ctx, opts) }()
 	go func() {
@@ -283,9 +165,6 @@ func main() {
 	srv.Shutdown(shutdown)
 	<-disconnected
 	<-warningsDone
-	a.gate.Lock()
-	a.stopped = true
-	close(a.queue)
-	a.gate.Unlock()
+	a.stopIngestion()
 	<-done
 }

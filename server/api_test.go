@@ -19,7 +19,7 @@ func service(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &app{scoring: p, db: testDB(t), queue: make(chan sample, 8), prefix: prefix, stats: stats{start: time.Now()}}
+	return &app{scoring: p, db: testDB(t), queue: make(chan delivery, 8), prefix: prefix, stats: stats{start: time.Now()}}
 }
 func request(t *testing.T, a *app, path string, code int) string {
 	t.Helper()
@@ -47,9 +47,9 @@ func TestAPI(t *testing.T) {
 	older := fixture(t, "gateway_motion")
 	older.at = b.at - 1000
 	older.seen = b.at
-	d := fixture(t, "gateway_health")
-	d.at = b.at
-	d.seen = d.at
+	health := packetFixture(t, "gateway_health")
+	health["reported_at"] = time.UnixMilli(b.at).UTC().Format(time.RFC3339Nano)
+	d := readPacket(t, health, b.at)
 	put(t, a.db, b, d, older)
 	body := request(t, a, "nodes", 200)
 	if !strings.Contains(body, `"state":"Reporting"`) || !strings.Contains(body, `"seq":"15"`) {
@@ -66,8 +66,9 @@ func TestAPI(t *testing.T) {
 	if !strings.Contains(request(t, a, "export.csv"+q, 200), b.record) {
 		t.Fatal("csv")
 	}
-	d.session = "restart"
-	d.at++
+	health["session_id"] = "restart"
+	health["reported_at"] = time.UnixMilli(b.at + 1).UTC().Format(time.RFC3339Nano)
+	d = readPacket(t, health, b.at+1)
 	put(t, a.db, d, b)
 	if !strings.Contains(request(t, a, "nodes", 200), `"stale":true`) {
 		t.Fatal("session not stale")
@@ -83,30 +84,30 @@ func TestValidation(t *testing.T) {
 	b = []byte(encode(m))
 	data := m["data"].(object)
 	m["sequence"] = json.Number("18446744073709551615")
-	a.ingest(topic, []byte(encode(m)))
+	a.ingest(topic, []byte(encode(m)), nil)
 	if s := <-a.queue; s.seq != "18446744073709551615" {
 		t.Fatal(s.seq)
 	}
-	a.ingest(topic+"x", b)
+	a.ingest(topic+"x", b, nil)
 	delete(data, "peak_g")
-	a.ingest(topic, []byte(encode(m)))
+	a.ingest(topic, []byte(encode(m)), nil)
 	data["peak_g"] = false
-	a.ingest(topic, []byte(encode(m)))
+	a.ingest(topic, []byte(encode(m)), nil)
 	m["message_type"] = "unknown"
-	a.ingest(topic, []byte(encode(m)))
-	a.ingest(topic, []byte("{"))
+	a.ingest(topic, []byte(encode(m)), nil)
+	a.ingest(topic, []byte("{"), nil)
 	if a.malformed.Load() != 3 || a.unsupported.Load() != 1 || a.mismatch.Load() != 1 {
 		t.Fatal("counters")
 	}
 	for i := 0; i < 9; i++ {
-		a.ingest(topic, b)
+		a.ingest(topic, b, nil)
 	}
 	if a.rejected.Load() != 1 {
 		t.Fatal("capacity")
 	}
 	done := make(chan struct{})
 	close(a.queue)
-	a.write(done)
+	a.write(context.Background(), done, a.db.batch)
 	if a.stored.Load() != 1 || a.duplicates.Load() != 7 {
 		t.Fatal("shutdown drain")
 	}
@@ -137,11 +138,13 @@ func TestBrokerReconnect(t *testing.T) {
 	a := service(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	drained := make(chan struct{})
+	go a.write(ctx, drained, a.db.batch)
 	go func() {
 		defer close(done)
 		a.broker(ctx, mqtt.NewClientOptions().AddBroker("tcp://"+listener.Addr().String()).SetClientID("local-test"))
 	}()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done; a.stopIngestion(); <-drained }()
 	b, _ := os.ReadFile("../common/fixtures/mqtt/gateway_status.json")
 	for i := 0; i < 2; i++ {
 		listener.(*net.TCPListener).SetDeadline(time.Now().Add(6 * time.Second))
@@ -158,9 +161,27 @@ func TestBrokerReconnect(t *testing.T) {
 			}
 			return pkt
 		}
-		read()
-		ack := packets.NewControlPacket(packets.Connack)
+		connect := read().(*packets.ConnectPacket)
+		if connect.CleanSession || connect.ClientIdentifier != "local-test" {
+			t.Fatal("expected persistent subscriber")
+		}
+		ack := packets.NewControlPacket(packets.Connack).(*packets.ConnackPacket)
+		ack.SessionPresent = i > 0
+		msg := packets.NewControlPacket(packets.Publish).(*packets.PublishPacket)
+		msg.TopicName = prefix + "/duo-s-01/status"
+		msg.Qos = 1
+		msg.MessageID = 1
+		msg.Payload = b
+		conn, err := a.db.writer.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
 		ack.Write(c)
+		if i > 0 {
+			// The broker can send backlog before the new SUBSCRIBE.
+			msg.Write(c)
+		}
 		sub := read().(*packets.SubscribePacket)
 		if len(sub.Topics) != 4 {
 			t.Fatal(sub)
@@ -169,21 +190,21 @@ func TestBrokerReconnect(t *testing.T) {
 		ok.MessageID = sub.MessageID
 		ok.ReturnCodes = []byte{1, 1, 1, 1}
 		ok.Write(c)
-		msg := packets.NewControlPacket(packets.Publish).(*packets.PublishPacket)
-		msg.TopicName = prefix + "/duo-s-01/status"
-		msg.Qos = 1
-		msg.MessageID = 1
-		msg.Payload = b
-		msg.Write(c)
-		if _, ok := read().(*packets.PubackPacket); !ok {
+		if i == 0 {
+			msg.Write(c)
+		}
+		c.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
+		if _, err := c.Read(make([]byte, 1)); !os.IsTimeout(err) {
+			t.Fatal("expected no PUBACK while the only SQLite writer is held", err)
+		}
+		conn.Close()
+		c.SetReadDeadline(time.Now().Add(4 * time.Second))
+		if reply, ok := read().(*packets.PubackPacket); !ok || reply.MessageID != msg.MessageID {
 			t.Fatal("no PUBACK")
 		}
 		c.Close()
-		select {
-		case sample := <-a.queue:
-			put(t, a.db, sample)
-		case <-time.After(time.Second):
-			t.Fatal("no delivery")
+		if a.resumed.Load() != (i > 0) {
+			t.Fatal("incorrect session status")
 		}
 		if !strings.Contains(request(t, a, "nodes", 200), "duo-s-01") {
 			t.Fatal("history unavailable")

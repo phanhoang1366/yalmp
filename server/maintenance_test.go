@@ -222,15 +222,25 @@ func TestMaintenanceAvailability(t *testing.T) {
 	motion.key = "new"
 	*motion.tick += 1000
 	put(t, a.db, motion)
-	if s := readSummary(t, a); s.State != "degraded" || s.MissingMovement || !s.MissingEnvironment || s.Reporting != 1 || s.Maintenance != 1 {
+	// Hold the post-maintenance sample age constant regardless of how
+	// long the 120-row baseline took to write under the race detector.
+	summary := func() siteSummary {
+		t.Helper()
+		report, err := a.siteSnapshot(context.Background(), end+2000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report.Summaries["lab-01"]
+	}
+	if s := summary(); s.State != "degraded" || s.MissingMovement || !s.MissingEnvironment || s.Reporting != 1 || s.Maintenance != 1 {
 		t.Fatal(s)
 	}
 	set(board.node, "end", end+1000)
-	if s := readSummary(t, a); s.Eligible != 2 || s.State != "degraded" || s.Disconnected != 1 || s.Reporting != 1 {
+	if s := summary(); s.Eligible != 2 || s.State != "degraded" || s.Disconnected != 1 || s.Reporting != 1 {
 		t.Fatal(s)
 	}
 	set(phone.node, "start", end+1100)
-	if s := readSummary(t, a); s.Eligible != 1 || s.Reporting != 0 || s.Maintenance != 1 || s.State != "unavailable" {
+	if s := summary(); s.Eligible != 1 || s.Reporting != 0 || s.Maintenance != 1 || s.State != "unavailable" {
 		t.Fatal(s)
 	}
 	if !strings.Contains(request(t, a, fmt.Sprintf("history?node=%s&field=inclination_deg&from=%d&to=%d", phone.node, end, end+1100), 200), "profile_version") {

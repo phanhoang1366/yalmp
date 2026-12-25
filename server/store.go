@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"errors"
 	"fmt"
@@ -99,17 +101,35 @@ func (db *store) prune(now int64) error {
 type counts struct{ stored, duplicates, conflicts, expired int64 }
 
 func (db *store) batch(batch []sample) (c counts, e error) {
-	tx, e := db.writer.Begin()
+	// Keep exclusive use through COMMIT. On failure database/sql considers
+	// the Tx done, but SQLite can still have an open transaction. Never
+	// hand that connection to the warning evaluator or the next retry.
+	ctx := context.Background()
+	conn, e := db.writer.Conn(ctx)
 	if e != nil {
 		return c, e
 	}
-	defer tx.Rollback()
+	defer conn.Close()
+	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
+	tx, e := conn.BeginTx(ctx, nil)
+	if e != nil {
+		discard()
+		return c, e
+	}
+	defer func() {
+		if err := tx.Rollback(); err != nil && err != sql.ErrTxDone {
+			discard()
+		}
+	}()
 	for _, s := range batch {
 		if e = db.save(tx, s, &c); e != nil {
 			return c, e
 		}
 	}
-	return c, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		discard()
+	}
+	return c, e
 }
 func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 	conflict := func() error {

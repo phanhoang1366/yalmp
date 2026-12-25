@@ -117,7 +117,13 @@ func TestBaselineLifecycle(t *testing.T) {
 			if e != nil || len(history) != 1 || history[0].Low == nil || *history[0].Low > 2e-6 || history[0].Version != 1 {
 				t.Fatal(history, e)
 			}
-			if body := request(t, a, "sites", 200); !strings.Contains(body, `"inclination_deg"`) {
+			// Evaluate two seconds after capture. Slow SQLite instrumentation can
+			// otherwise age the fixture out while writing and reopening the DB.
+			report, e := a.siteSnapshot(context.Background(), end+2000)
+			if e != nil || !strings.Contains(encode(report.Assessments[s.node]), `"inclination_deg"`) {
+				t.Fatal("missing fresh inclination after restart", e)
+			}
+			if body := request(t, a, "sites", 200); !strings.Contains(body, `"baseline_state":"available"`) {
 				t.Fatal(body)
 			}
 			s.at += 1000

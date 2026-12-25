@@ -64,6 +64,7 @@ func (a *app) system(w http.ResponseWriter, r *http.Request) {
 		"sites_configured":       len(a.inventory.Sites) > 0,
 		"can_manage_maintenance": a.admin.authorized(r),
 		"now":                    now(), "mqtt": a.online.Load(), "connection_errors": a.connectErrors.Load(),
+		"mqtt_session_present": a.resumed.Load(), "mqtt_backpressure": a.backpressure.Load(), "write_retrying": a.retrying.Load(),
 		"received": a.received.Load(), "messages_per_second": float64(a.received.Load()) / max(1, uptime),
 		"stored": a.stored.Load(), "duplicates": a.duplicates.Load(), "expired": a.expired.Load(),
 		"conflicts": a.conflicts.Load(), "malformed": a.malformed.Load(), "unsupported": a.unsupported.Load(),

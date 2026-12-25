@@ -236,6 +236,11 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 		}
 	}
 	s.hash = sha256.Sum256([]byte(encode(m)))
+	// Gateway timer snapshots have no sequence. Coalesce only identical
+	// envelopes (including reported_at) across a commit/PUBACK crash.
+	if gw && s.kind == "HEALTH" {
+		s.key = "health:" + string(s.hash[:])
+	}
 	s.stamp = str(m[s.basis])
 	at, ok := timestamp(s.stamp)
 	if !ok {
