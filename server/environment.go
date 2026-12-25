@@ -16,21 +16,22 @@ type envPoint struct {
 	plate      calibration.State
 }
 type envSeries struct {
-	since  int64
-	points []envPoint
-	high   int64
-	plate  calibration.Plate
-	filter soilFilter
+	through int64
+	since   int64
+	points  []envPoint
+	high    int64
+	plate   calibration.Plate
+	filter  soilFilter
 }
 
 // A cursor on the SQLite row id also sees late arrivals. Rebuild in source
 // order on backfill because a changed plate transition can affect every successor.
-func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since int64) ([]envPoint, error) {
+func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since, cutoff int64) ([]envPoint, error) {
 	if a.envCache == nil {
 		a.envCache = map[string]*envSeries{}
 	}
 	x := a.envCache[node]
-	if x != nil && x.since != since {
+	if x != nil && (x.since != since || cutoff < x.through) {
 		x = nil
 	}
 	var high int64
@@ -53,20 +54,22 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 		}
 	}
 	if x == nil {
-		d, e := a.prepareCalibrationSince(ctx, tx, node, "rain", from, since)
+		d, e := a.prepareCalibrationSince(ctx, tx, node, "rain", from, since, cutoff)
 		if e != nil {
 			return nil, e
 		}
 		x = &envSeries{plate: d.plate, since: since, filter: a.intervals[node].soilFilter(true, since)}
+		x.filter.cutoff = cutoff
 		if e = a.soilRows(ctx, tx, node, &x.filter, from, from, nil); e != nil {
 			return nil, e
 		}
 	}
+	cacheable := true
 	if from <= end {
 		rows, e := tx.QueryContext(ctx, `SELECT `+soilColumns+","+soilLate+`,
 			rain_raw,json_type(data,'$.soil_raw') IS NOT NULL,json_type(data,'$.rain_raw') IS NOT NULL
 			FROM readings r WHERE node=? AND kind='ENV' AND suspect=0 AND repeated=0
-			AND at BETWEEN ? AND ? ORDER BY at,extended,id`, x.filter.step, node, from, end)
+			AND at BETWEEN ? AND ? ORDER BY at,extended,id`, x.filter.step, cutoff, cutoff, node, from, end)
 		if e != nil {
 			return nil, e
 		}
@@ -82,6 +85,10 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 			var hasSoil, hasRain bool
 			if e = soil.scan(rows, &rain, &hasSoil, &hasRain); e != nil {
 				return nil, e
+			}
+			if soil.seen > cutoff {
+				cacheable = false
+				continue
 			}
 			if !hasSoil && !hasRain {
 				continue
@@ -113,7 +120,12 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since in
 		x.points = x.points[1:]
 	}
 	x.high = high
-	a.envCache[node] = x
+	x.through = cutoff
+	if cacheable {
+		a.envCache[node] = x
+	} else {
+		delete(a.envCache, node)
+	}
 	return x.points, nil
 }
 func envWindow(points []envPoint, sec, step int64, minimum float64, soil bool) object {
@@ -176,7 +188,7 @@ func envWindow(points []envPoint, sec, step int64, minimum float64, soil bool) o
 	}
 	return o
 }
-func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object) (object, error) {
+func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object, t int64) (object, error) {
 	node := n.ID
 	if r == nil || len(a.profiles[node]) == 0 {
 		return nil, nil
@@ -213,7 +225,7 @@ func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object) (
 		}
 		if series == nil {
 			var e error
-			series, e = a.series(ctx, tx, node, r["at"].(int64), n.since)
+			series, e = a.series(ctx, tx, node, r["at"].(int64), n.since, t)
 			if e != nil {
 				return nil, e
 			}

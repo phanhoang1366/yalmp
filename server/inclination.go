@@ -8,6 +8,7 @@ import (
 )
 
 type motionPoint struct {
+	id                        int64
 	at, seen, impacts, starts int64
 	session, gateway, mode    string
 	valid, hit, active, fault bool
@@ -29,7 +30,7 @@ func (p motionPoint) quality(s settings) string {
 	return "available"
 }
 func eachMotion(ctx context.Context, tx *sql.Tx, node string, from, to int64, visit func(motionPoint)) error {
-	rows, e := tx.QueryContext(ctx, `SELECT at,seen,session,coalesce(gateway,''),coalesce(mode,''),valid IS 1,roll_deg,pitch_deg,coalesce(peak_g,0),coalesce(rms_g,0),
+	rows, e := tx.QueryContext(ctx, `SELECT id,at,seen,session,coalesce(gateway,''),coalesce(mode,''),valid IS 1,roll_deg,pitch_deg,coalesce(peak_g,0),coalesce(rms_g,0),
  data->>'impact' IS 1,data->>'vibration_active' IS 1,data->>'overrun' IS 1 OR data->>'i2c_fault' IS 1 OR peak_g IS NULL OR rms_g IS NULL,impacts,vibrations
  FROM readings WHERE node=? AND kind='MOT' AND suspect=0 AND repeated=0 AND at>=? AND at<? ORDER BY at,extended,id`, node, from, to)
 	if e != nil {
@@ -38,7 +39,7 @@ func eachMotion(ctx context.Context, tx *sql.Tx, node string, from, to int64, vi
 	defer rows.Close()
 	for rows.Next() {
 		var p motionPoint
-		if e = rows.Scan(&p.at, &p.seen, &p.session, &p.gateway, &p.mode, &p.valid, &p.roll, &p.pitch, &p.peak, &p.rms, &p.hit, &p.active, &p.fault, &p.impacts, &p.starts); e != nil {
+		if e = rows.Scan(&p.id, &p.at, &p.seen, &p.session, &p.gateway, &p.mode, &p.valid, &p.roll, &p.pitch, &p.peak, &p.rms, &p.hit, &p.active, &p.fault, &p.impacts, &p.starts); e != nil {
 			return e
 		}
 		visit(p)

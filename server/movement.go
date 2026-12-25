@@ -165,7 +165,7 @@ func persistence(points []motionPoint, b *reference, s settings, out object) {
 		out["persistence_s"] = float64(prev.at-since) / 1000
 	}
 }
-func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t int64, latest map[string]object) (object, error) {
+func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t int64, latest map[string]object, score *saiNode) (object, error) {
 	r := latest["MOT"]
 	if r == nil {
 		return object{"state": "unsupported"}, nil
@@ -176,7 +176,7 @@ func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t i
 			return object{"state": "portable"}, nil
 		}
 	}
-	b, e := currentReference(tx, id, n)
+	b, e := referenceAt(tx, id, n, t)
 	if e != nil {
 		return nil, e
 	}
@@ -193,10 +193,12 @@ func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t i
 		return out, nil
 	}
 	s := a.inventory.Settings
-	from := max(n.since, last-max(s.Long, s.Events)*1000)
+	measurementFrom := last - max(s.Long, s.Events)*1000
+	scoreFrom := t - max(a.scoring.Rate, a.scoring.Vibration)*1000
+	from := max(n.since, min(measurementFrom, scoreFrom))
 	// POS, HEALTH or ENV may be the only evidence of a portable interval.
 	var moved int64
-	if e = tx.QueryRowContext(ctx, "SELECT coalesce(max(at),0) FROM readings WHERE node=? AND mode='portable' AND suspect=0 AND at BETWEEN ? AND ?", n.ID, from, last).Scan(&moved); e != nil {
+	if e = tx.QueryRowContext(ctx, "SELECT coalesce(max(at),0) FROM readings WHERE node=? AND mode='portable' AND suspect=0 AND at BETWEEN ? AND ? AND seen<=?", n.ID, from, last, t).Scan(&moved); e != nil {
 		return nil, e
 	}
 	if moved == last {
@@ -205,6 +207,9 @@ func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t i
 	from = max(from, moved+1)
 	var points []motionPoint
 	e = eachMotion(ctx, tx, n.ID, from, last+1, func(p motionPoint) {
+		if p.seen > t {
+			return
+		}
 		if p.mode == "portable" {
 			points = nil
 		} else {
@@ -216,6 +221,12 @@ func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t i
 	}
 	if len(points) == 0 {
 		return object{"state": "portable"}, nil
+	}
+	a.scoring.motionFeatures(score, points, b, t, max(from, scoreFrom))
+	// A longer scoring profile must not extend the existing persistence
+	// and recovery diagnostics.
+	for len(points) > 1 && points[0].at < measurementFrom {
+		points = points[1:]
 	}
 	// The first counter difference after downtime may include the entire
 	// experiment. Establish a new counter origin per session in this view only.
@@ -230,7 +241,7 @@ func (a *app) movement(ctx context.Context, tx *sql.Tx, id string, n member, t i
 				continue
 			}
 			var prior bool
-			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM readings WHERE node=? AND kind='MOT' AND session=? AND valid=1 AND suspect=0 AND repeated=0 AND at>=? AND at<?)`, n.ID, p.session, n.since, p.at).Scan(&prior); e != nil {
+			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM readings WHERE node=? AND kind='MOT' AND session=? AND valid=1 AND suspect=0 AND repeated=0 AND at>=? AND at<? AND seen<=?)`, n.ID, p.session, n.since, p.at, t).Scan(&prior); e != nil {
 				return nil, e
 			}
 			if !prior {

@@ -39,10 +39,13 @@ type reference struct {
 }
 
 func currentReference(tx *sql.Tx, id string, n member) (*reference, error) {
+	return referenceAt(tx, id, n, allCommitted)
+}
+func referenceAt(tx *sql.Tx, id string, n member, t int64) (*reference, error) {
 	var b reference
 	var data string
 	var rev int
-	e := tx.QueryRow("SELECT revision,reference FROM baselines WHERE node=? AND site=? AND installation=? AND stop IS NULL", n.ID, id, n.Installation).Scan(&rev, &data)
+	e := tx.QueryRow("SELECT revision,reference FROM baselines WHERE node=? AND site=? AND installation=? AND start<=? AND (stop IS NULL OR stop>?) ORDER BY start DESC,revision DESC LIMIT 1", n.ID, id, n.Installation, t, t).Scan(&rev, &data)
 	if e == sql.ErrNoRows {
 		return nil, nil
 	}

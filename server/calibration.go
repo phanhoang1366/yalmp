@@ -40,18 +40,18 @@ func (d *evaluator) observe(at int64, raw *int) derived {
 	return result
 }
 
-const plateRows = `SELECT at,rain_raw FROM readings WHERE node=? AND kind='ENV' AND json_type(data,'$.rain_raw') IS NOT NULL AND suspect=0 AND repeated=0 AND at>=? AND at<?`
+const plateRows = `SELECT at,rain_raw FROM readings WHERE node=? AND kind='ENV' AND json_type(data,'$.rain_raw') IS NOT NULL AND suspect=0 AND repeated=0 AND at>=? AND at<? AND seen<=?`
 
 // A complete run of identical threshold tests is decisive in either scan
 // direction. Find the newest one, then replay forward from its earliest row.
 // No fixed lookback is safe: a neutral band can last indefinitely.
-func (a *app) anchor(ctx context.Context, tx *sql.Tx, node string, before int64) (int64, calibration.State, error) {
+func (a *app) anchor(ctx context.Context, tx *sql.Tx, node string, before, cutoff int64) (int64, calibration.State, error) {
 	p := a.profiles.At(node, "rain", before-1)
 	if p == nil {
 		return before, calibration.Unknown, nil
 	}
 	start := p.Effective.UnixMilli()
-	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at DESC,extended DESC,id DESC", node, start, before)
+	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at DESC,extended DESC,id DESC", node, start, before, cutoff)
 	if e != nil {
 		return 0, "", e
 	}
@@ -71,10 +71,10 @@ func (a *app) anchor(ctx context.Context, tx *sql.Tx, node string, before int64)
 }
 
 func (a *app) prepareCalibration(ctx context.Context, tx *sql.Tx, node, sensor string, from int64) (*evaluator, error) {
-	return a.prepareCalibrationSince(ctx, tx, node, sensor, from, 0)
+	return a.prepareCalibrationSince(ctx, tx, node, sensor, from, 0, allCommitted)
 }
 
-func (a *app) prepareCalibrationSince(ctx context.Context, tx *sql.Tx, node, sensor string, from, since int64) (*evaluator, error) {
+func (a *app) prepareCalibrationSince(ctx context.Context, tx *sql.Tx, node, sensor string, from, since, cutoff int64) (*evaluator, error) {
 	d := &evaluator{profiles: a.profiles, node: node, sensor: sensor}
 	if sensor != "rain" {
 		return d, nil
@@ -83,11 +83,11 @@ func (a *app) prepareCalibrationSince(ctx context.Context, tx *sql.Tx, node, sen
 	if p == nil || p.Effective.UnixMilli() == from || from <= since {
 		return d, nil
 	}
-	start, _, e := a.anchor(ctx, tx, node, from)
+	start, _, e := a.anchor(ctx, tx, node, from, cutoff)
 	if e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at,extended,id", node, max(start, since), from)
+	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at,extended,id", node, max(start, since), from, cutoff)
 	if e != nil {
 		return nil, e
 	}
@@ -148,7 +148,7 @@ func (a *app) calibrateLatest(ctx context.Context, tx *sql.Tx, node string, r ob
 			raw := int(*f.Value)
 			v.Outside = p.Outside(raw)
 			if r["stale"] != true && fields["rain_raw"] != true {
-				_, state, e := a.anchor(ctx, tx, node, at+1)
+				_, state, e := a.anchor(ctx, tx, node, at+1, allCommitted)
 				if e != nil {
 					return e
 				}
@@ -180,7 +180,7 @@ func (a *app) plateHistory(ctx context.Context, node string, from, to, width int
 	if e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at,extended,id", node, from, to)
+	rows, e := tx.QueryContext(ctx, plateRows+" ORDER BY at,extended,id", node, from, to, allCommitted)
 	if e != nil {
 		return nil, e
 	}

@@ -1,0 +1,22 @@
+[
+  {
+    "status": "complete",
+    "scores": {"T":75, "D":60, "S":70, "R":75, "V":17.5},
+    "contributions": {"T":26.25, "D":15, "S":14, "R":7.5, "V":1.75},
+    "sai": 64.5, "observed_contribution": 64.5, "available_weight": 1,
+    "lower_bound": 64.5, "upper_bound": 64.5
+  },
+  {
+    "status": "partial",
+    "scores": {"T":60, "D":40, "V":20},
+    "contributions": {"T":21, "D":10, "V":2},
+    "sai": null, "observed_contribution": 33, "available_weight": 0.7,
+    "lower_bound": 33, "upper_bound": 63
+  },
+  {
+    "status": "unavailable",
+    "scores": {}, "contributions": {},
+    "sai": null, "observed_contribution": 0, "available_weight": 0,
+    "lower_bound": 0, "upper_bound": 100
+  }
+]

@@ -30,6 +30,7 @@ type stats struct {
 type app struct {
 	admin     adminAccess
 	inventory inventory
+	scoring   saiProfile
 	assessMu  sync.Mutex
 	envCache  map[string]*envSeries
 	profiles  calibration.Catalog
@@ -224,6 +225,10 @@ func main() {
 		log.Fatal(e)
 	}
 	opts := options()
+	a.scoring, e = loadSAI(env("SAI_PROFILE", ""))
+	if e != nil {
+		log.Fatalf("SW_SAI_PROFILE: %v", e)
+	}
 	a.profiles, e = calibration.Load(env("CALIBRATION", ""))
 	if e != nil {
 		log.Fatalf("SW_CALIBRATION: %v", e)

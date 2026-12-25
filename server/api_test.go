@@ -15,7 +15,11 @@ import (
 )
 
 func service(t *testing.T) *app {
-	return &app{db: testDB(t), queue: make(chan sample, 8), prefix: prefix, stats: stats{start: time.Now()}}
+	p, err := loadSAI("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &app{scoring: p, db: testDB(t), queue: make(chan sample, 8), prefix: prefix, stats: stats{start: time.Now()}}
 }
 func request(t *testing.T, a *app, path string, code int) string {
 	t.Helper()

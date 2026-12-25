@@ -34,10 +34,35 @@ func (s *siteSummary) finish(total int) {
 	}
 }
 
+func (s siteSummary) qualityReasons() []string {
+	var reasons []string
+	if s.MissingMovement {
+		reasons = append(reasons, "site:missing_movement")
+	}
+	if s.MissingEnvironment {
+		reasons = append(reasons, "site:missing_environment")
+	}
+	if s.partial {
+		reasons = append(reasons, "site:partial_measurements")
+	}
+	if s.Reporting < s.Eligible {
+		reasons = append(reasons, "site:incomplete_reporting")
+	}
+	if s.Disconnected > 0 {
+		reasons = append(reasons, "site:disconnected")
+	}
+	if s.Maintenance > 0 {
+		reasons = append(reasons, "site:maintenance")
+	}
+	return reasons
+}
+
 // Read administrative, connectivity and feature state from one snapshot.
 // Counts use diagnostic reporting. Current measurements have their own clocks.
-func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member, t int64, s *siteSummary) (object, error) {
-	rows, e := query(ctx, tx, "SELECT node,meta,status,last_seen FROM nodes WHERE node=?", n.ID)
+func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member, t int64, s *siteSummary, score *saiNode) (object, error) {
+	rows, e := query(ctx, tx, `SELECT node,CASE WHEN meta_seen>? THEN NULL ELSE meta END AS meta,
+		CASE WHEN status_seen>? THEN NULL ELSE status END AS status,
+		CASE WHEN last_seen<=? THEN last_seen END AS last_seen FROM nodes WHERE node=?`, t, t, t, n.ID)
 	if e != nil {
 		return nil, e
 	}
@@ -50,12 +75,15 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 		json.Unmarshal(raw, &meta)
 	}
 	latest := map[string]object{}
-	if e = a.latestReadings(ctx, tx, station, latest, t); e != nil {
+	if e = a.readingsAt(ctx, tx, station, latest, t, t); e != nil {
 		return nil, e
 	}
+	if station["state"] == "Unknown" && len(latest) > 0 {
+		station["state"] = "Unverified"
+	}
 	// A quiet sensor remains expected while other channels keep publishing.
-	valid, e := query(ctx, tx, `SELECT field,at FROM last_valid WHERE node=? AND field IN
-		('roll_deg','pitch_deg','peak_g','rms_g','rain_raw','soil_raw')`, n.ID)
+	valid, e := query(ctx, tx, `SELECT field,at FROM last_valid WHERE node=? AND at<=? AND field IN
+		('roll_deg','pitch_deg','peak_g','rms_g','rain_raw','soil_raw')`, n.ID, t)
 	if e != nil {
 		return nil, e
 	}
@@ -87,16 +115,19 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 	}
 	s.expectsMotion = s.expectsMotion || motionCap
 	s.expectsEnv = s.expectsEnv || len(expected) > 0
-	active, cut, e := maintenanceAt(ctx, tx, n.ID, t)
+	active, cut, e := maintenanceThrough(ctx, tx, n.ID, t, t)
 	if e != nil {
 		return nil, e
 	}
+	conn := str(station["state"])
+	*score = a.scoring.node(n, conn, "unsupported")
 	if active != nil {
+		*score = a.scoring.node(n, conn, "maintenance")
 		s.Maintenance++
 		delete(a.envCache, n.ID)
 		m := object{"state": "maintenance"}
 		if motionCap {
-			ref, err := currentReference(tx, id, n)
+			ref, err := referenceAt(tx, id, n, t)
 			if err != nil {
 				return nil, err
 			}
@@ -107,7 +138,7 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 	n.since = max(n.since, cut)
 	m := object{"state": "unsupported"}
 	if motionCap {
-		m, e = a.movement(ctx, tx, id, n, t, latest)
+		m, e = a.movement(ctx, tx, id, n, t, latest, score)
 		if e != nil {
 			return nil, e
 		}
@@ -119,7 +150,7 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 	}
 	var env object
 	if len(expected) > 0 {
-		env, e = a.environment(ctx, tx, n, latest["ENV"])
+		env, e = a.environment(ctx, tx, n, latest["ENV"], t)
 		if e != nil {
 			return nil, e
 		}
@@ -140,6 +171,19 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 		}
 	}
 	stationary := motionCap && m["state"] != "portable"
+	if conn == "Disconnected" {
+		*score = a.scoring.node(n, conn, "disconnected")
+	} else {
+		switch state := str(m["state"]); state {
+		case "unsupported", "portable", "no_readings", "stale", "awaiting_measurement":
+			for _, key := range []string{"T", "D", "V"} {
+				score.Features[key] = a.scoring.missing(key, state)
+			}
+		}
+		if e = a.scoreEnvironment(ctx, tx, score, n, t, latest["ENV"], supported("soil_moisture", "soil_raw"), supported("surface_wetness", "rain_raw")); e != nil {
+			return nil, e
+		}
+	}
 	eligible := stationary || len(expected) > 0
 	result := object{"movement": m, "environment": env, "eligible": eligible, "connectivity": station["state"], "contributing": false}
 	if !eligible {

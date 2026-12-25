@@ -42,16 +42,22 @@ func (input maintenanceInput) validate(t int64) (*int64, error) {
 // Return either an active interval or the lower time bound for live features.
 // Expiry is effective on the clock even when the service was stopped.
 func maintenanceAt(ctx context.Context, tx *sql.Tx, node string, t int64) (*maintenance, int64, error) {
+	return maintenanceThrough(ctx, tx, node, t, allCommitted)
+}
+
+// Administrative commands use the last recorded transition. A site snapshot
+// may only see transitions through its evaluation time.
+func maintenanceThrough(ctx context.Context, tx *sql.Tx, node string, t, cutoff int64) (*maintenance, int64, error) {
 	var m maintenance
 	var end *int64
-	e := tx.QueryRowContext(ctx, `SELECT id,started_at,expires_at,ended_at,reason FROM maintenance WHERE node=? ORDER BY id DESC LIMIT 1`, node).Scan(&m.ID, &m.Started, &m.Expires, &end, &m.Reason)
+	e := tx.QueryRowContext(ctx, `SELECT id,started_at,expires_at,ended_at,reason FROM maintenance WHERE node=? AND started_at<=? ORDER BY id DESC LIMIT 1`, node, cutoff).Scan(&m.ID, &m.Started, &m.Expires, &end, &m.Reason)
 	if e == sql.ErrNoRows {
 		return nil, 0, nil
 	}
 	if e != nil {
 		return nil, 0, e
 	}
-	if end != nil {
+	if end != nil && *end <= cutoff {
 		return nil, *end, nil
 	}
 	if m.Expires != nil && *m.Expires <= t {

@@ -36,6 +36,7 @@ type soilReading struct {
 type soilFilter struct {
 	step, gap, period, recovery int64
 	live                        bool
+	cutoff                      int64
 	since                       int64
 	profile                     *calibration.Profile
 	last                        soilReading
@@ -52,7 +53,7 @@ func (c cadence) soilFilter(live bool, since int64) soilFilter {
 	if step == 0 {
 		step = 5000
 	}
-	return soilFilter{step: step, gap: min(3*step, c.limit("ENV")), period: max(60000, 8*step), recovery: max(20000, 4*step), live: live, since: since}
+	return soilFilter{step: step, gap: min(3*step, c.limit("ENV")), period: max(60000, 8*step), recovery: max(20000, 4*step), live: live, since: since, cutoff: allCommitted}
 }
 
 func (f *soilFilter) start(end int64) int64 {
@@ -150,6 +151,7 @@ const soilColumns = `r.at,r.seen,coalesce(r.extended,r.tick,r.at),
 const soilLate = `CASE WHEN r.seen-r.at>? THEN 0 ELSE EXISTS(
  SELECT 1 FROM readings newer WHERE newer.node=r.node
  AND newer.kind='ENV' AND newer.at>r.at AND newer.at<=r.seen+5000
+ AND newer.at<=? AND newer.seen<=?
  AND newer.id<r.id AND newer.suspect=0 AND newer.repeated=0
  AND json_type(newer.data,'$.soil_raw') IS NOT NULL) END`
 
@@ -165,7 +167,7 @@ func (a *app) soilRows(ctx context.Context, tx *sql.Tx, node string, f *soilFilt
 	args := []any{node, f.start(from), to}
 	if f.live {
 		late = soilLate
-		args = append([]any{f.step}, args...)
+		args = append([]any{f.step, f.cutoff, f.cutoff}, args...)
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT `+soilColumns+","+late+` FROM readings r
  WHERE r.node=? AND r.kind='ENV' AND r.at>=? AND r.at<? AND r.suspect=0 AND r.repeated=0
@@ -178,6 +180,9 @@ func (a *app) soilRows(ctx context.Context, tx *sql.Tx, node string, f *soilFilt
 		var p soilReading
 		if err = p.scan(rows); err != nil {
 			return err
+		}
+		if p.seen > f.cutoff {
+			continue
 		}
 		profile := a.profiles.At(node, "soil", p.at)
 		s := f.observe(p, profile)

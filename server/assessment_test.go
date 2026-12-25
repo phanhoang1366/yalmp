@@ -180,6 +180,10 @@ func TestDeploymentChange(t *testing.T) {
 func BenchmarkAssessmentDay(b *testing.B) {
 	a := &app{}
 	var e error
+	a.scoring, e = loadSAI("")
+	if e != nil {
+		b.Fatal(e)
+	}
 	a.db, e = openStore(filepath.Join(b.TempDir(), "bench.db"), 30)
 	if e != nil {
 		b.Fatal(e)
@@ -209,7 +213,7 @@ func BenchmarkAssessmentDay(b *testing.B) {
 	} {
 		_, e = a.db.writer.Exec(`WITH RECURSIVE series(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM series WHERE i<?)
  INSERT INTO readings(node,kind,session,gateway,stamp,basis,at,seen,suspect,data)
- SELECT ?,?,'s','g','','received_at',?-i*?,?-i*?,0,? FROM series`, q.count, n.ID, q.kind, end, q.step, end, q.step, q.data)
+ SELECT ?,?,'s','g','','received_at',?-i*?,?-i*?,0,? FROM series ORDER BY i DESC`, q.count, n.ID, q.kind, end, q.step, end, q.step, q.data)
 		if e != nil {
 			b.Fatal(e)
 		}
@@ -218,20 +222,7 @@ func BenchmarkAssessmentDay(b *testing.B) {
 		b.Fatal(e)
 	}
 	run := func() {
-		tx, e := a.db.reader.Begin()
-		if e != nil {
-			b.Fatal(e)
-		}
-		defer tx.Rollback()
-		ctx := context.Background()
-		latest := map[string]object{}
-		if e = a.latestReadings(ctx, tx, object{"node": n.ID}, latest, end); e != nil {
-			b.Fatal(e)
-		}
-		if _, e = a.environment(ctx, tx, n, latest["ENV"]); e != nil {
-			b.Fatal(e)
-		}
-		if _, e = a.movement(ctx, tx, "lab-01", n, end, latest); e != nil {
+		if _, e = a.siteSnapshot(context.Background(), end); e != nil {
 			b.Fatal(e)
 		}
 	}
@@ -368,7 +359,7 @@ func TestEnvironmentalFeatures(t *testing.T) {
 			t.Fatal(e)
 		}
 		defer tx.Rollback()
-		pts, e := a.series(context.Background(), tx, late.node, base+3600000, 0)
+		pts, e := a.series(context.Background(), tx, late.node, base+3600000, 0, base+3600000)
 		if e != nil {
 			t.Fatal(e)
 		}

@@ -15,7 +15,7 @@ type fieldSet map[string]envField
 
 // Keep the latest packet intact. Look back only within the freshness
 // interval and same session for other channels sent independently.
-func environmentFields(ctx context.Context, tx *sql.Tx, node string, r object, from int64) error {
+func environmentFields(ctx context.Context, tx *sql.Tx, node string, r object, from, cutoff int64) error {
 	fields := fieldSet{}
 	r["fields"] = fields
 	add := func(at int64, b []byte) error {
@@ -46,7 +46,7 @@ func environmentFields(ctx context.Context, tx *sql.Tx, node string, r object, f
 	if end < from || r["gateway"] != "" {
 		return nil
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT at,data FROM readings WHERE node=? AND kind='ENV' AND session=? AND mode=? AND suspect=0 AND repeated=0 AND at BETWEEN ? AND ? ORDER BY at DESC,extended DESC,id DESC LIMIT -1 OFFSET 1`, node, r["session"], r["mode"], from, end)
+	rows, e := tx.QueryContext(ctx, `SELECT at,data FROM readings WHERE node=? AND kind='ENV' AND session=? AND mode=? AND suspect=0 AND repeated=0 AND at BETWEEN ? AND ? AND seen<=? ORDER BY at DESC,extended DESC,id DESC LIMIT -1 OFFSET 1`, node, r["session"], r["mode"], from, end, cutoff)
 	if e != nil {
 		return e
 	}

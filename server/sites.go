@@ -12,6 +12,10 @@ import (
 	"strings"
 )
 
+// History and administrative reads can use every committed observation.
+// A site assessment passes its explicit evaluation time instead.
+const allCommitted int64 = 1<<63 - 1
+
 type settings struct {
 	Baseline int64   `json:"baseline_s"`
 	Coverage float64 `json:"baseline_coverage"`
@@ -26,10 +30,11 @@ type settings struct {
 	Minimum  float64 `json:"feature_coverage"`
 }
 type member struct {
-	since        int64
-	ID           string `json:"id"`
-	Role         string `json:"role"`
-	Installation string `json:"installation"`
+	since           int64
+	ID              string `json:"id"`
+	Role            string `json:"role"`
+	Installation    string `json:"installation"`
+	ComparisonGroup string `json:"comparison_group,omitempty"`
 }
 type site struct {
 	ID    string   `json:"id"`
@@ -71,6 +76,9 @@ func loadSites(path string) (inventory, error) {
 		}
 		ids[v.ID] = true
 		for _, n := range v.Nodes {
+			if n.ComparisonGroup != "" && !nodeID.MatchString(n.ComparisonGroup) {
+				return c, errors.New("invalid comparison group")
+			}
 			if !nodeID.MatchString(n.ID) || nodes[n.ID] || n.Role != "stationary" && n.Role != "portable" || n.Installation != "" && !nodeID.MatchString(n.Installation) {
 				return c, errors.New("invalid or duplicate site member")
 			}
@@ -129,29 +137,48 @@ func portable(ctx context.Context, tx *sql.Tx, node string, from, t int64) (bool
 	return yes, e
 }
 func (a *app) sites(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	v, e := a.siteSnapshot(r.Context(), now())
+	reply(w, v, e)
+}
+
+type siteReport struct {
+	At          int64                  `json:"at"`
+	Sites       []site                 `json:"sites"`
+	Settings    settings               `json:"settings"`
+	Assessments map[string]object      `json:"assessments"`
+	Summaries   map[string]siteSummary `json:"summaries"`
+	SAI         map[string]saiResult   `json:"sai"`
+	Profile     saiProfile             `json:"sai_profile"`
+}
+
+func (a *app) siteSnapshot(ctx context.Context, t int64) (*siteReport, error) {
 	a.assessMu.Lock()
 	defer a.assessMu.Unlock()
 	tx, e := a.db.reader.BeginTx(ctx, nil)
 	if e != nil {
-		reply(w, nil, e)
-		return
+		return nil, e
 	}
 	defer tx.Rollback()
-	t := now()
 	results := map[string]object{}
 	summaries := map[string]siteSummary{}
+	scores := map[string]saiResult{}
 	for _, v := range a.inventory.Sites {
 		var summary siteSummary
+		var nodes []saiNode
 		for _, n := range v.Nodes {
-			results[n.ID], e = a.assessMember(ctx, tx, v.ID, n, t, &summary)
+			var candidate saiNode
+			results[n.ID], e = a.assessMember(ctx, tx, v.ID, n, t, &summary, &candidate)
 			if e != nil {
-				reply(w, nil, e)
-				return
+				return nil, e
 			}
+			nodes = append(nodes, candidate)
 		}
 		summary.finish(len(v.Nodes))
 		summaries[v.ID] = summary
+		score := fuseSAI(a.scoring, t, v.ID, nodes, summary.State)
+		score.Reasons = append(score.Reasons, summary.qualityReasons()...)
+		scores[v.ID] = score
 	}
-	reply(w, object{"at": t, "sites": a.inventory.Sites, "settings": a.inventory.Settings, "assessments": results, "summaries": summaries}, nil)
+	return &siteReport{At: t, Sites: a.inventory.Sites, Settings: a.inventory.Settings,
+		Assessments: results, Summaries: summaries, SAI: scores, Profile: a.scoring}, nil
 }

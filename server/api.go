@@ -436,9 +436,13 @@ func (a *app) export(w http.ResponseWriter, r *http.Request, node, field string,
 }
 
 func (a *app) latestReadings(ctx context.Context, tx *sql.Tx, n object, latest map[string]object, t int64) error {
+	return a.readingsAt(ctx, tx, n, latest, t, allCommitted)
+}
+
+func (a *app) readingsAt(ctx context.Context, tx *sql.Tx, n object, latest map[string]object, t, cutoff int64) error {
 	for _, k := range []string{"HB", "HEALTH", "MOT", "ENV", "POS"} {
 		rows, e := query(ctx, tx, `SELECT at,seen,stamp,basis,session,gateway,mode,seq,record,tick,data,impacts,vibrations FROM readings
- WHERE node=? AND kind=? AND suspect=0 AND repeated=0 ORDER BY at DESC, extended DESC, id DESC LIMIT 1`, n["node"], k)
+ WHERE node=? AND kind=? AND suspect=0 AND repeated=0 AND at<=? AND seen<=? ORDER BY at DESC, extended DESC, id DESC LIMIT 1`, n["node"], k, cutoff, cutoff)
 		if e != nil {
 			return e
 		}
@@ -449,7 +453,7 @@ func (a *app) latestReadings(ctx context.Context, tx *sql.Tx, n object, latest m
 	node := str(n["node"])
 	c := a.intervals[node]
 	if r := latest["ENV"]; r != nil {
-		if e := environmentFields(ctx, tx, node, r, t-c.limit("ENV")); e != nil {
+		if e := environmentFields(ctx, tx, node, r, t-c.limit("ENV"), cutoff); e != nil {
 			return e
 		}
 	}
@@ -457,8 +461,8 @@ func (a *app) latestReadings(ctx context.Context, tx *sql.Tx, n object, latest m
 	if p := latest["POS"]; p != nil && p["stale"] == false {
 		var lost bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM readings
-			WHERE node=? AND at BETWEEN ? AND ? AND session=? AND `+positionLoss+`)`,
-			node, p["at"], t, p["session"]).Scan(&lost)
+			WHERE node=? AND at BETWEEN ? AND ? AND seen<=? AND session=? AND `+positionLoss+`)`,
+			node, p["at"], t, cutoff, p["session"]).Scan(&lost)
 		if err != nil {
 			return err
 		}

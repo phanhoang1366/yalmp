@@ -6,6 +6,8 @@ See [node maintenance](maintenance.md) for the local CLI, interval and assessmen
 
 See [experimental site assessment](assessment.md) for optional site membership, installation references, feature definitions and the adjustable platform procedure.
 
+The [experimental Slope Anomaly Index](sai.md) adds per-site scores, evidence weights, missing contributions and node diagnostics to the same snapshot. The built-in `laboratory-v1` profile is for controlled experiments only.
+
 ## Build and verify
 
 Use Go 1.25 or later. For the dashboard use Node 22.12+ and npm. Run these commands in `server/`.
@@ -106,7 +108,7 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 | Path | Result |
 |---|---|
 | `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue and database bytes |
-| `sites` | Site inventory, availability summaries and individual [assessment measurements](assessment.md) |
+| `sites` | Site inventory, availability summaries, individual [assessment measurements](assessment.md) and [experimental scores](sai.md) |
 | `nodes/{id}/maintenance` | Current interval or null. See [maintenance](maintenance.md) for optional authorized PUT and DELETE requests. |
 | `nodes?after=ID` | Up to 100 nodes sorted by exact ID, exclusive cursor. Includes metadata and capabilities, status and observation times, last non-control receipt, diagnostic state, last_valid times and latest by kind with source stamp, basis, session, sequence, data and stale flag. Dashboard reads up to 1,000 nodes. |
 | `track?node=ID&from=MS&to=MS` | Portable positions only, [from,to), at most seven days. Each point contains at, lat, lon, session and break. At most 1,001 paired fixes, retaining the last fix per epoch-aligned bucket. Optional width in ms must be at least ceil(span/1000) and at most seven days. A break starts a new segment. |
