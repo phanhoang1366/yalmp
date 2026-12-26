@@ -8,6 +8,7 @@ import (
 )
 
 type warningView struct {
+	alerts  noticeState
 	Site    string       `json:"site"`
 	Name    string       `json:"name"`
 	Summary *siteSummary `json:"summary,omitempty"`
@@ -53,6 +54,9 @@ func (a *app) initWarnings(ctx context.Context, p warningProfile) error {
 		}
 		w.policies[v.ID] = policy
 		snap.sites[v.ID] = &warningView{Site: v.ID, Name: v.Name, Mode: p.Mode, Profile: p.ID, Version: p.Version, warningDecision: warningDecision{confirmedWarning: saved}}
+	}
+	if err := a.restoreNotifications(ctx, p.Mode, snap.sites); err != nil {
+		return err
 	}
 	w.published.Store(snap)
 	a.warnings = w
@@ -109,11 +113,13 @@ func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) erro
 		case prev.Quality != decision.Quality || prev.AssessmentQuality != decision.AssessmentQuality:
 			kind = "quality"
 		}
-		if kind != "" || decision.LastEvidence > prev.LastEvidence && r.At-w.checkpoint[id] >= 60000 {
-			changes = append(changes, warningChange{prev.confirmedWarning, view, policy, kind})
+		before := old.sites[id].alerts
+		view.alerts = a.notify.health(before, view, reset)
+		if kind != "" || decision.LastEvidence > prev.LastEvidence && r.At-w.checkpoint[id] >= 60000 || view.alerts.changed(before) {
+			changes = append(changes, warningChange{prev.confirmedWarning, view, policy, kind, before})
 		}
 	}
-	if err = a.db.saveWarnings(ctx, changes); err != nil {
+	if err = a.saveWarnings(ctx, changes); err != nil {
 		return failed("persistence_failed", err)
 	}
 	for _, c := range changes {
@@ -123,6 +129,10 @@ func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) erro
 		w.lastCommit.Store(r.At)
 	}
 	w.published.Store(snap)
+	// Operational deliveries check the latest committed site summary.
+	if len(changes) > 0 {
+		a.notify.signal()
+	}
 	return nil
 }
 
@@ -162,7 +172,7 @@ func (w *warningService) loop(ctx context.Context, a *app, clock func() time.Tim
 		err := w.evaluate(tick, a, clock())
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			log.Printf("shadow evaluation: %v", err)
+			log.Printf("warning evaluation: %v", err)
 		}
 		// Only committed snapshots enter history. Sampling cannot stall the
 		// scheduler, alter a candidate or publish a speculative transition.

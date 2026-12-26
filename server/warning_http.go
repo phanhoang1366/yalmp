@@ -45,7 +45,7 @@ func (a *app) warningResponse(snap *warningSnapshot, t int64) object {
 		}
 		sites[id] = v
 	}
-	return object{"mode": svc.profile.Mode, "profile": svc.profile, "now": t, "evaluated_at": snap.at, "error": failure, "sites": sites,
+	return object{"mode": svc.profile.Mode, "notification_mode": a.notify.modeName(), "profile": svc.profile, "now": t, "evaluated_at": snap.at, "error": failure, "sites": sites,
 		"last_commit_at": svc.lastCommit.Load(), "last_sample_at": svc.lastSample.Load(), "sample_errors": svc.sampleErrors.Load(), "sample_interval_ms": sampleInterval, "retention_days": a.db.days}
 }
 
@@ -68,7 +68,10 @@ func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid site, kind, limit or before", 400)
 		return
 	}
-	sqlText := "SELECT id,at,kind,policy,detail FROM warning_events WHERE site=? AND id<?"
+	sqlText := `SELECT e.id,e.at,e.kind,e.policy,e.detail,
+		(SELECT json_object('id',n.id,'status',n.status,'attempts',n.attempts,'delivered',n.delivered,'error',n.error)
+		FROM notifications n WHERE n.transition_id=e.id LIMIT 1)
+		FROM warning_events e WHERE e.site=? AND e.id<?`
 	args := []any{site, before}
 	if kind != "all" {
 		sqlText += " AND kind=?"
@@ -86,7 +89,8 @@ func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id, at int64
 		var k, digest, detail string
-		if err = rows.Scan(&id, &at, &k, &digest, &detail); err != nil {
+		var delivery *string
+		if err = rows.Scan(&id, &at, &k, &digest, &detail, &delivery); err != nil {
 			reply(w, nil, err)
 			return
 		}
@@ -96,7 +100,11 @@ func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		policies[digest] = nil
-		events = append(events, object{"id": id, "site": site, "at": at, "kind": k, "policy_digest": digest, "detail": json.RawMessage(detail)})
+		item := object{"id": id, "site": site, "at": at, "kind": k, "policy_digest": digest, "detail": json.RawMessage(detail)}
+		if delivery != nil {
+			item["notification"] = json.RawMessage(*delivery)
+		}
+		events = append(events, item)
 	}
 	if err = rows.Err(); err != nil {
 		reply(w, nil, err)
@@ -111,5 +119,9 @@ func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		policies[digest] = json.RawMessage(definition)
 	}
-	reply(w, object{"site": site, "mode": "shadow", "events": events, "policies": policies, "next_before": cursor}, nil)
+	mode := "shadow"
+	if a.warnings != nil {
+		mode = a.warnings.profile.Mode
+	}
+	reply(w, object{"site": site, "mode": mode, "events": events, "policies": policies, "next_before": cursor}, nil)
 }

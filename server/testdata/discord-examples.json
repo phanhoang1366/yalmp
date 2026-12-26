@@ -1,0 +1,52 @@
+[
+  {
+    "allowed_mentions": {
+      "parse": []
+    },
+    "embeds": [
+      {
+        "color": 14903577,
+        "description": "Experimental slope A (lab-01)\nRelative inclination stayed above the configured threshold.\nWATCH → WARNING\nLaboratory run · EXP-02\nInclination 3.42° · station-01\nTrend 0.67°/min · station-01\nObserved contribution 31.3 points\nEvidence · degraded · 70.0% weight\nEvidence · 2026-12-19T12:34:59.8Z\nRecorded \u003ct:1797683700:F\u003e",
+        "footer": {
+          "text": "Experimental monitoring · N8 · Decision #48 · laboratory-warning-v1 v1 · laboratory-v1 v1"
+        },
+        "timestamp": "2026-12-19T12:35:00Z",
+        "title": "SlopeWatch · Experimental · WARNING escalation",
+        "url": "https://monitor.example.test/#site/lab-01"
+      }
+    ]
+  },
+  {
+    "allowed_mentions": {
+      "parse": []
+    },
+    "embeds": [
+      {
+        "color": 2524508,
+        "description": "Experimental slope A (lab-01)\nRecovery in progress. The evaluator confirmed a lower warning level.\nCRITICAL → WARNING\nInclination 3.42° · station-01\nTrend 0.67°/min · station-01\nSAI 44.2 / 100\nEvidence · good · 100.0% weight\nEvidence · 2026-12-19T12:34:59.8Z\nRecorded \u003ct:1797683700:F\u003e",
+        "footer": {
+          "text": "Experimental monitoring · N12 · Decision #55 · laboratory-warning-v1 v1 · laboratory-v1 v1"
+        },
+        "timestamp": "2026-12-19T12:35:00Z",
+        "title": "Delayed · SlopeWatch · Experimental · Recovery to WARNING",
+        "url": "https://monitor.example.test/#site/lab-01"
+      }
+    ]
+  },
+  {
+    "allowed_mentions": {
+      "parse": []
+    },
+    "embeds": [
+      {
+        "color": 6386561,
+        "description": "Discord webhook connectivity test. No warning state has changed.\nRecorded \u003ct:1797683700:F\u003e",
+        "footer": {
+          "text": "Experimental monitoring · N13"
+        },
+        "timestamp": "2026-12-19T12:35:00Z",
+        "title": "SlopeWatch · Experimental · Test notification"
+      }
+    ]
+  }
+]

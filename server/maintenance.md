@@ -41,7 +41,7 @@ During maintenance, live site calculations omit that node. After maintenance the
 
 After maintenance, the live calculation starts with observations at or after the end time. Waiting for a new sample and rebuilding sufficient window coverage can take time. The first post-interval cumulative counters establish a fresh origin per session. Plate confirmation starts again without carrying test wetness into the live assessment. Raw and historical C.2 calculations continue to include all stored samples, so they can temporarily differ from the live assessment. Late telemetry is filtered by the existing source clock, including gateway reception time for STM32. The system cannot recover an earlier physical capture time absent from the protocol.
 
-Future corroboration should use eligible contributors and individual feature quality. Future disconnection notifications should skip expected downtime. Maintenance supplies no evidence of recovery and must never clear an existing warning. No notifications or warning lifecycle are implemented here.
+Maintenance supplies no evidence of recovery and must never clear an existing warning. [Operational notifications](notifications.md) about missing evidence or complete site telemetry loss are suppressed during maintenance. Confirmed transitions from other eligible evidence retain their normal notification policy.
 
 ## Optional browser writes
 

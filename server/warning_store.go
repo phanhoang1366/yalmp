@@ -52,6 +52,7 @@ type warningChange struct {
 	view   *warningView
 	policy warningPolicy
 	kind   string
+	before noticeState
 }
 
 func (c warningChange) save(ctx context.Context, tx *sql.Tx) error {
@@ -105,17 +106,20 @@ func (c warningChange) save(ctx context.Context, tx *sql.Tx) error {
 
 // The single writer is held only on a change or a periodic checkpoint.
 // IDs assigned inside this transaction stay private until Commit succeeds.
-func (db *store) saveWarnings(ctx context.Context, changes []warningChange) error {
+func (a *app) saveWarnings(ctx context.Context, changes []warningChange) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	tx, err := db.writer.BeginTx(ctx, nil)
+	tx, err := a.db.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, c := range changes {
 		if err = c.save(ctx, tx); err != nil {
+			return err
+		}
+		if err = a.notify.record(ctx, tx, c); err != nil {
 			return err
 		}
 	}

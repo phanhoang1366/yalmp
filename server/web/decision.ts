@@ -1,5 +1,6 @@
 import { escapeText as esc, fixed, table } from "./ui";
 import { duration } from "./diagnostics";
+import { notice, deliveryStatus, type Receipt } from "./notifications";
 import type { Clock } from "./time";
 import type { Sites } from "./assessment";
 
@@ -163,6 +164,7 @@ export type View = {
   resets: { rule: string; node?: string; reason: string }[];
 };
 export type Warnings = {
+  notification_mode?: string;
   mode: string;
   now: number;
   evaluated_at: number;
@@ -176,6 +178,7 @@ export type Warnings = {
   retention_days: number;
 };
 export type Transition = {
+  notification?: Receipt;
   id: number;
   site: string;
   at: number;
@@ -216,12 +219,14 @@ const units: Record<string, string> = {
 };
 export const pct = (n: number) => Number((100 * n).toFixed(1)) + "%";
 const words = (key: string) => key.replaceAll("_", " ");
-export const notice =
-  "Experimental monitoring. External notifications are disabled.";
 export const stateName = (state: string) =>
   state === "UNASSESSED" ? "Awaiting assessment" : state;
 export const modeLabel = (mode: string) =>
-  mode === "shadow" ? "Shadow mode" : words(mode);
+  mode === "shadow"
+    ? "Shadow mode"
+    : mode === "experimental"
+      ? "Experimental mode"
+      : words(mode);
 const messages: Record<string, string> = {
   initial_normal: "Initial monitoring conditions held",
   recovery_confirmed: "Recovery conditions held",
@@ -686,7 +691,7 @@ export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
  ${v.last_rule ? `<div><small>Reason at entry</small>${esc(explain(v.last_rule))}${v.last_transition_id ? ` · <button type="button" class="entry" aria-label="Inspect transition ${v.last_transition_id}">#${v.last_transition_id}</button>` : ""}${v.configuration_changed ? " · Earlier configuration" : ""}</div>` : ""}
  </div>`
  }
- <small class="monitoring">${notice}</small>
+ <small class="monitoring">${notice(w.notification_mode)}</small>
  <details data-key="checks"><summary>Assessment details</summary>
  <p>${esc(modeLabel(v.mode))} · ${esc(p.id)} v${p.version}${w.evaluated_at ? " · Last successful evaluation " + stamp(w.evaluated_at) : ""}</p>
  ${
@@ -818,6 +823,7 @@ export function transition(
   ];
   return `<details data-key="event-${e.id}"><summary><span>${esc(clock.stamp(e.at))}</span><b>${esc(stateName(d.previous_state))} → ${level(d.state)}</b><span>${esc(explain(c.rule))}</span><span>${score(r)}</span><span>${esc(sources.join(", "))}</span></summary>
  <p>Decision #${e.id} · ${esc(modeLabel(d.mode))} · ${esc(d.quality)} evidence · assessment ${esc(d.assessment_quality)}</p>
+ ${e.notification ? `<p>Notification N${e.notification.id} · ${esc(deliveryStatus(e.notification.status))}${e.notification.delivered ? " · " + esc(clock.stamp(e.notification.delivered)) : ""} · Attempts ${e.notification.attempts}${e.notification.error ? " · " + esc(e.notification.error) : ""}</p>` : "<small>No notification record for this decision.</small>"}
  <p>${esc(candidateFacts(c, profile, d.previous_state, d.movement, r))} · ${progress(c)} eligible</p>
  <p>Candidate began ${esc(clock.stamp(c.started_at))}</p>
  <ul>${Object.entries(c.evidence)

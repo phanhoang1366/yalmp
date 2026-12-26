@@ -1,6 +1,7 @@
 import { get, escapeText, table, paint } from "./ui";
 import { deliveryTable, type Delivery } from "./delivery";
 import { WarningDashboard } from "./warnings";
+import { updateNotifications } from "./notifications";
 import { updateExperiments } from "./experiments";
 import { HistoryChart } from "./chart";
 import { renderSites, type Sites } from "./assessment";
@@ -408,6 +409,7 @@ function render() {
         ?.focus({ preventScroll: true });
   };
   if (view === "system") {
+    void updateNotifications();
     paint(el("delivery"), deliveryTable(stats.delivery));
     el("stats").innerHTML =
       "<dl>" +

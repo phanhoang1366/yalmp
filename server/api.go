@@ -16,6 +16,8 @@ import (
 func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/system", a.system)
+	mux.HandleFunc("GET /api/v1/notifications", a.notificationHistory)
+	mux.HandleFunc("POST /api/v1/notifications/test", a.testNotification)
 	mux.HandleFunc("GET /api/v1/nodes", a.nodes)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/v1/nodes/{node}/maintenance", a.maintenanceHTTP)
@@ -69,6 +71,7 @@ func (a *app) system(w http.ResponseWriter, r *http.Request) {
 	uptime := time.Since(a.start).Seconds()
 	t := now()
 	reply(w, object{
+		"notification_mode":      a.notify.modeName(),
 		"delivery":               a.deliveryReport(t),
 		"sites_configured":       len(a.inventory.Sites) > 0,
 		"can_manage_maintenance": a.admin.authorized(r),

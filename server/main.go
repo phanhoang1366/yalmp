@@ -31,6 +31,7 @@ type stats struct {
 	start                                                                                                                 time.Time
 }
 type app struct {
+	notify    notifications
 	reportMu  sync.Mutex
 	timing    deliveryTiming
 	admin     adminAccess
@@ -118,6 +119,10 @@ func main() {
 	if e != nil {
 		log.Fatalf("SW_WARNING_PROFILE: %v", e)
 	}
+	a.notify, e = readNotifications(policy.Mode)
+	if e != nil {
+		log.Fatal(e)
+	}
 	a.profiles, e = calibration.Load(env("CALIBRATION", ""))
 	if e != nil {
 		log.Fatalf("SW_CALIBRATION: %v", e)
@@ -148,8 +153,10 @@ func main() {
 		}
 	}
 	if e = a.initWarnings(ctx, policy); e != nil {
-		log.Fatalf("load shadow state: %v", e)
+		log.Fatalf("load warning state: %v", e)
 	}
+	notificationsDone := make(chan struct{})
+	go a.runNotifications(ctx, notificationsDone)
 	warningsDone := make(chan struct{})
 	go a.runWarnings(ctx, warningsDone)
 	go a.write(ctx, done, a.db.batch)
@@ -167,6 +174,7 @@ func main() {
 	srv.Shutdown(shutdown)
 	<-disconnected
 	<-warningsDone
+	<-notificationsDone
 	a.stopIngestion()
 	<-done
 }

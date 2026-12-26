@@ -33,6 +33,13 @@ try {
         errors.push(e);
       });
       const { sites, warnings, east, history, candidate } = scenario();
+      warnings.notification_mode = "disabled";
+      history.events[0].notification = {
+        id: 11,
+        status: "delivered",
+        attempts: 1,
+        delivered: warnings.now - 110000,
+      };
       let failure = false,
         block,
         release;
@@ -81,6 +88,32 @@ try {
             break;
           case "system":
             json = system;
+            break;
+          case "notifications":
+            json = {
+              mode: "enabled",
+              configured: true,
+              external: true,
+              days: 30,
+              can_test: false,
+              counts: { delivered: 1, retrying: 1 },
+              last_accepted: warnings.now - 110000,
+              last_failed: warnings.now,
+              last_error: "Discord rate limit",
+              recent: [
+                {
+                  id: 12,
+                  site: "east",
+                  title: "WARNING escalation",
+                  created: warnings.now,
+                  status: "retrying",
+                  attempts: 1,
+                  error: "Discord rate limit",
+                  preview:
+                    "Observed contribution 42 points\nEvidence · degraded · 70% weight",
+                },
+              ],
+            };
             break;
           case "warnings/history":
             json =
@@ -399,6 +432,7 @@ try {
       );
       await page.locator("#decision .entry").press("Enter");
       const detail = await text("#transitions");
+      assert.match(detail, /Accepted by Discord/);
       assert.match(detail, /old-warning v2/);
       assert.match(detail, /old-scoring v3/);
       assert.match(detail, /threshold 1.7°/);
@@ -590,8 +624,18 @@ try {
       await refresh();
       await wait("#sites", "Recovery blocked by relative inclination");
       assert.doesNotMatch(await text("#sites"), /requires less than|0\.8°/);
+      warnings.mode = "experimental";
+      warnings.notification_mode = "enabled";
       await page.locator("nav a[href='#system']").click();
-      await wait("#engine", "Shadow mode");
+      await wait("#engine", "Experimental mode");
+      await wait("#notifications", "Discord notifications are enabled");
+      assert(await page.locator("#testNotification").isHidden());
+      await page.locator("#notifications summary").first().click();
+      await wait("#notifications", "Retry pending");
+      await page.locator("#notifications summary").last().click();
+      await wait("#notifications", "Observed contribution");
+      await page.locator("#notifications").scrollIntoViewIfNeeded();
+      await check("notifications");
       await wait("#delivery", "-120 ms");
       assert.match(await text("#delivery"), /3 \/ 300/);
       assert.match(await text("#delivery"), /1.42 s/);

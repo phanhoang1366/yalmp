@@ -2,19 +2,21 @@
 
 One Go service subscribes to [MQTT v1](../common/mqtt-v1.md), stores history in SQLite and serves an API that defaults to read-only. The dashboard build adds the web assets. Both builds embed the same migrations. Run **one** instance against a database and give it a unique MQTT client ID. The [protocol audit](../docs/protocol-audit.md) explains the publisher clocks and limits.
 
-See [node maintenance](maintenance.md) for the local CLI, interval and assessment behavior, and optional authenticated dashboard writes. **Back up the database before upgrading to schema 7**, including before running CLI commands.
+See [node maintenance](maintenance.md) for the local CLI, interval and assessment behavior, and optional authenticated dashboard writes. **Back up the database before upgrading to schema 8**, including before running CLI commands.
+
+[Experimental Discord notifications](notifications.md) default to disabled. Migration 008 adds an empty delivery queue. Use local previews first. External delivery requires both an experimental warning profile and explicit notification settings.
 
 Use [Experiments](experiments.md) to record physical actions, independent references and timed observations. Both builds include the API and [migration 007](migrations/007.sql). Recording uses the same administrator allowlist as maintenance.
 
-Open a completed or aborted experiment to [analyze observations and download the results](analysis.md). Analysis reads schema 7 on demand. No further migration or background service is required.
+Open a completed or aborted experiment to [analyze observations and download the results](analysis.md). Analysis runs on demand.
 
-Open [Site assessment](warning-dashboard.md) for live shadow decisions, evidence, eligible timers, recorded scores and transition explanations. Both builds record compact live samples every five seconds. Migration 006 starts history at upgrade. Earlier transitions remain inspectable. The guide includes storage estimates and a controlled demonstration.
+Open [Site assessment](warning-dashboard.md) for live decisions, evidence, eligible timers, recorded scores and transition explanations. Both builds record compact live samples every five seconds. Migration 006 starts history at upgrade. Earlier transitions remain inspectable. The guide includes storage estimates and a controlled demonstration.
 
 See [experimental site assessment](assessment.md) for optional site membership, installation references, feature definitions and the adjustable platform procedure.
 
 The [experimental Slope Anomaly Index](sai.md) adds per-site scores, evidence weights, missing contributions and node diagnostics to the same snapshot. The built-in `laboratory-v1` profile is for controlled experiments only.
 
-Both builds run [shadow warning evaluation](warnings.md) for configured sites without browser requests. Migration 005 adds durable shadow states, events and policy definitions. No notification or actuation path exists. The default policy pairs with `laboratory-v1` version 1. Set `SW_WARNING_PROFILE` to a matching JSON file when customizing the scoring profile identity.
+Both builds run [warning evaluation](warnings.md) for configured sites without browser requests. The default shadow policy pairs with `laboratory-v1` version 1. Set `SW_WARNING_PROFILE` to a matching JSON file when customizing the scoring profile identity.
 
 ## Build and verify
 
@@ -118,7 +120,8 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 |---|---|
 | `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue, database bytes and [rolling MOT and ENV delivery timing](timing.md#telemetry-delivery) |
 | `sites` | Site inventory, availability summaries, individual [assessment measurements](assessment.md) and [experimental scores](sai.md) |
-| `warnings` | Last completed shadow evaluation by site, support, evidence, candidate progress and [current recovery checks](warnings.md#current-recovery-checks) |
+| `warnings` | Last completed evaluation by site, support, evidence, candidate progress and [current recovery checks](warnings.md#current-recovery-checks) |
+| `notifications` | Delivery diagnostics and 25 recent previews. See [administrative tests](notifications.md#delivery-and-inspection). |
 | `experiments/templates`, `experiments`, `experiments/{id}` | Plans, paginated runs and recorded actions. See [recorder access and requests](experiments.md#api) for administrative writes. |
 | `experiments/{id}/analysis` | [Results and export formats](analysis.md#downloads) for a finished run. |
 | `warnings/history?site=ID` | Newest confirmed transitions with policy snapshots. Use `kind=all` for quality and configuration events, `limit=1..100` and `before=ID` to page |

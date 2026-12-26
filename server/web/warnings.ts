@@ -17,10 +17,10 @@ import {
   names,
   mainReason,
   modeLabel,
-  notice,
   observationStatus,
 } from "./decision";
 import type { Station } from "./main";
+import { notice } from "./notifications";
 import { experimentLive } from "./experiments";
 
 const choice = el("siteChoice") as HTMLSelectElement;
@@ -153,7 +153,7 @@ function overview(
   });
   paint(
     root,
-    `<h2>Site conditions</h2><small>${notice}</small>${rows.join("")}`,
+    `<h2>Site conditions</h2><small>${notice(w?.notification_mode)}</small>${rows.join("")}`,
   );
 }
 function system(w: Warnings | undefined, error: string) {

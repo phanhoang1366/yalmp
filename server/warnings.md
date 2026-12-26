@@ -1,10 +1,10 @@
-# Shadow warning evaluation · C.3.2.1
+# Warning evaluation
 
-Both server builds evaluate configured sites even when no dashboard is connected. This is a controlled laboratory experiment. The levels and timers have no validated public safety interpretation. The only supported mode is **shadow**. The service records internal decisions in SQLite. It has no notification, warning publication, emergency action or actuator interface.
+Both server builds evaluate configured sites even when no dashboard is connected. This is a controlled laboratory experiment. The levels and timers have no validated public safety interpretation. The default **shadow** mode prevents all external notification delivery. **Experimental** mode permits [explicitly enabled Discord notifications](notifications.md) with the same decision rules. The service records decisions in SQLite and has no emergency action or actuator interface.
 
 ## Setup
 
-1. Back up the database consistently, including outstanding WAL changes, before running the new executable. Pending migrations through [007](migrations/007.sql) run on database open, including CLI commands. Older executables refuse schema 7. Rollback requires the matching backup and binary.
+1. Back up the database consistently, including outstanding WAL changes, before running the new executable. Pending migrations through [008](migrations/008.sql) run on database open, including CLI commands. Older executables refuse schema 8. Rollback requires the matching backup and binary.
 2. Configure [site membership and baselines](assessment.md), [calibrations](calibration.md) and [cadences](timing.md). The evaluator consumes [SAI](sai.md) without changing its weights or normalization. It needs no new MQTT fields.
 3. The built-in [laboratory-warning-v1](deploy/warning.laboratory-v1.json) version 1 pairs with [laboratory-v1](deploy/sai.laboratory-v1.json) version 1. To change the policy, copy the warning JSON, increment its version, set `SW_WARNING_PROFILE` to its path and restart. A different scoring identity needs matching `scoring_profile` and `scoring_version`. The parser checks these identities, mode, ordered thresholds, positive durations, release hysteresis, temporal limits and valid finite parameters.
 4. Check `GET /api/v1/warnings`. A site without adequate evidence starts at `UNASSESSED`. No configured sites means an empty site map and no periodic work. Run one collector per database.

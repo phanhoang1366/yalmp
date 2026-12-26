@@ -1,11 +1,11 @@
 # Site assessment in the dashboard
 
-The dashboard displays experimental **shadow** decisions for controlled monitoring. No external alerts are issued. NORMAL describes a confirmed experimental state. It cannot establish slope safety.
+The dashboard displays experimental decisions for controlled monitoring. Default **shadow** mode prevents external delivery. See [Notifications](notifications.md) for local previews, Discord delivery and receipt details in transition history. NORMAL describes a confirmed experimental state. It cannot establish slope safety.
 
 ## Upgrade and configuration
 
 1. Stage the new binary. Stop the previous service and back up the state directory consistently, including any WAL files. Leave Mosquitto running and keep the [subscriber ID and queue settings](mqtt-durability.md).
-2. Both builds apply pending migrations automatically on opening SQLite, including CLI use. [006](migrations/006.sql) adds live samples and [007](migrations/007.sql) adds the experiment recorder. Existing decisions and policies remain intact. Earlier builds refuse schema 7. Rolling back requires restoring the matching database backup and executable.
+2. Both builds apply pending migrations automatically on opening SQLite, including CLI use. [006](migrations/006.sql) adds live samples, [007](migrations/007.sql) adds the experiment recorder and [008](migrations/008.sql) adds notifications. Existing decisions and policies remain intact. Earlier builds refuse schema 8. Rolling back requires restoring the matching database backup and executable.
 3. Keep the existing `SW_SITES`, references, calibration, scoring and warning configuration. Use the embedded dashboard build for the UI. Both builds record samples while the evaluator runs, with no browser connected. An empty inventory has no active evaluator.
 4. Start the service. On **System**, check the MQTT subscription, evaluator cadence, last evaluation, last sample and history write failures. A new sample should normally appear within a five-second sampling period after startup. The last committed state or checkpoint can be older while the decision is stable. These diagnostic times and counters describe the current process.
 

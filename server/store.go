@@ -45,7 +45,7 @@ func openStore(path string, days int) (*store, error) {
 	if e = w.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
 		return nil, e
 	}
-	const schema = 7
+	const schema = 8
 	if version > schema {
 		return nil, errors.New("newer database version")
 	}
@@ -76,6 +76,10 @@ func openStore(path string, days int) (*store, error) {
 }
 func (db *store) close() { db.reader.Close(); db.writer.Close() }
 func (db *store) prune(now int64) error {
+	if _, err := db.writer.Exec(`DELETE FROM notifications WHERE id IN
+		(SELECT id FROM notifications WHERE created<? AND status NOT IN ('pending','retrying','sending') LIMIT 1000)`, now-int64(db.days)*day); err != nil {
+		return err
+	}
 	if _, err := db.writer.Exec(`DELETE FROM warning_samples WHERE (site,bucket) IN
 		(SELECT site,bucket FROM warning_samples WHERE bucket<? LIMIT 2000)`, (now-int64(db.days)*day)/sampleInterval); err != nil {
 		return err

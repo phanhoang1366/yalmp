@@ -2,11 +2,11 @@
 
 For completed and aborted runs see [Results and export](analysis.md). New board runs can optionally record a height uncertainty in millimetres. This applies to measured heights only. New runs also retain available sensor capability flags alongside each participant.
 
-The [template audit](analysis-audit.md) covers the C.3.2.3.1.1 changes. This refinement uses the existing schema 7. Runs already in progress keep the plan and timers saved at start.
+The [template audit](analysis-audit.md) covers the C.3.2.3.1.1 changes. An active run supplies its template ID to [experimental notifications](notifications.md) if separately enabled. Starting a run never enables delivery. Runs already in progress keep the plan and timers saved at start.
 
 ## Upgrade and check
 
-1. Stage the embedded dashboard build for the Azure ARM64 host. Before opening the database with either new binary or CLI, stop the old service and save its executable and a consistent backup of the state directory, including the WAL. Leave Mosquitto running and keep the same client ID. [Migration 007](migrations/007.sql) runs automatically. Schema 6 executables refuse the new database. A rollback requires the matching backup and executable.
+1. Stage the embedded dashboard build for the Azure ARM64 host. Before opening the database with either new binary or CLI, stop the old service and save its executable and a consistent backup of the state directory, including the WAL. Leave Mosquitto running and keep the same client ID. Migrations through [008](migrations/008.sql) run automatically. Schema 7 executables refuse the new database. A rollback requires the matching backup and executable.
 2. Keep the existing site inventory, baselines, calibrations and warning profiles. The [maintenance administrator configuration](maintenance.md) also controls recording. Nginx must forward the authenticated username and protected proxy header. Everyone who can read the dashboard can read experiment names and notes. Keep private information and secrets out.
 3. Check **System** for ingestion and evaluator updates. Open **Experiments** on the authenticated HTTPS dashboard. A configured site and admin access enable starting a run. A viewer should see only history and read access. This read-only local check should list nine templates. A direct loopback request lacks administrator headers.
 
@@ -16,7 +16,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/experiments/templates | jq '{can_record,p
 
 ## Operator guide
 
-Choose the site, template and participating nodes. Review connectivity, calibration, baseline, maintenance, scoring completeness and the current shadow warning. These are advisory checks. Leave intended faults in place. The monitoring system continues assessing the full site, even if you select a subset for the experiment.
+Choose the site, template and participating nodes. Review connectivity, calibration, baseline, maintenance, scoring completeness and the current experimental warning. These are advisory checks. Leave intended faults in place. The monitoring system continues assessing the full site, even if you select a subset for the experiment.
 
 | Template | Procedure |
 |---|---|

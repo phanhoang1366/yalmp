@@ -173,6 +173,16 @@ export class Timeline {
       );
       this.latest = !before;
       this.loadedID = requested;
+      if (
+        data.events.some((e) =>
+          ["pending", "sending", "retrying"].includes(
+            e.notification?.status ?? "",
+          ),
+        )
+      ) {
+        this.loadedID = undefined;
+        this.retries = this.now + 5000;
+      }
       this.before = data.next_before ?? undefined;
       older.hidden = !this.before;
       newer.hidden = this.latest;

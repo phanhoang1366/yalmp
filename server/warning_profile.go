@@ -64,8 +64,8 @@ func loadWarning(path string, s saiProfile) (warningProfile, error) {
 }
 
 func (p warningProfile) validate(s saiProfile) error {
-	if p.Mode != "shadow" {
-		return errors.New("mode must be shadow")
+	if p.Mode != "shadow" && p.Mode != "experimental" {
+		return errors.New("mode must be shadow or experimental")
 	}
 	if !nodeID.MatchString(p.ID) || p.Version < 1 || p.Scoring != s.ID || p.ScoringVersion != s.Version {
 		return fmt.Errorf("expected a versioned warning profile for %s version %d", s.ID, s.Version)

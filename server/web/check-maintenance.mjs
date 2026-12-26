@@ -89,6 +89,25 @@ try {
       assert.equal(await page.locator("#expStart").count(), 0);
       user = "operator";
       await page.reload();
+      if (process.env.SW_NOTIFICATION_MODE === "dry-run") {
+        await page.goto(origin + "/#system");
+        await page.getByText("Record test preview", { exact: true }).waitFor();
+        if (width === 1200 && colorScheme === "light") {
+          await page.locator("#testNotification").click();
+          await page
+            .locator("#notificationResult")
+            .getByText(/Local preview/)
+            .waitFor();
+          assert(await page.locator("#testNotification").isDisabled());
+        }
+        await page.locator("#notifications summary").first().click();
+        await page
+          .locator("#notifications")
+          .getByText("Test notification", { exact: true })
+          .first()
+          .waitFor();
+        await check("local-notifications");
+      }
       await checkExperiments(page, origin, check);
       await page.goto(origin + "/#node/duo-s-01");
       await page.reload();
