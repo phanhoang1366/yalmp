@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { request } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { checkExperiments } from "./check-experiments.mjs";
 
 // Isolated synthetic preview only. Simulate the authenticated Nginx hop
 // outside the page. Never include the proxy secret in a page or asset.
@@ -80,7 +81,16 @@ try {
       await page.goto(origin + "/#node/duo-s-01");
       await page.locator("#current table").waitFor();
       assert(await management.isHidden());
+      await page.locator("nav a[href='#experiments']").click();
+      await page
+        .locator("#expIntro")
+        .getByText(/Read only/)
+        .waitFor();
+      assert.equal(await page.locator("#expStart").count(), 0);
       user = "operator";
+      await page.reload();
+      await checkExperiments(page, origin, check);
+      await page.goto(origin + "/#node/duo-s-01");
       await page.reload();
       const start = management.getByRole("button", {
         name: "Start maintenance",

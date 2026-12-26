@@ -21,6 +21,7 @@ import {
   observationStatus,
 } from "./decision";
 import type { Station } from "./main";
+import { experimentLive } from "./experiments";
 
 const choice = el("siteChoice") as HTMLSelectElement;
 const siteLink = (id: string) => "#site/" + encodeURIComponent(id);
@@ -295,6 +296,10 @@ export class WarningDashboard {
         : this.expired
           ? "Evaluation is outdated."
           : "");
+    if (this.view === "experiments") {
+      experimentLive(data, stale);
+      return;
+    }
     if (this.view === "system") {
       system(data, stale);
       return;

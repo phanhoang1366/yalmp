@@ -5,7 +5,7 @@ The dashboard displays experimental **shadow** decisions for controlled monitori
 ## Upgrade and configuration
 
 1. Stage the new binary. Stop the previous service and back up the state directory consistently, including any WAL files. Leave Mosquitto running and keep the [subscriber ID and queue settings](mqtt-durability.md).
-2. Both builds apply [migration 006](migrations/006.sql) automatically on opening SQLite, including CLI use. It adds a table of live samples and indexes. Existing decisions and policies remain intact. Older releases refuse schema 6. Rolling back requires restoring the matching database backup and executable.
+2. Both builds apply pending migrations automatically on opening SQLite, including CLI use. [006](migrations/006.sql) adds live samples and [007](migrations/007.sql) adds the experiment recorder. Existing decisions and policies remain intact. Earlier builds refuse schema 7. Rolling back requires restoring the matching database backup and executable.
 3. Keep the existing `SW_SITES`, references, calibration, scoring and warning configuration. Use the embedded dashboard build for the UI. Both builds record samples while the evaluator runs, with no browser connected. An empty inventory has no active evaluator.
 4. Start the service. On **System**, check the MQTT subscription, evaluator cadence, last evaluation, last sample and history write failures. A new sample should normally appear within a five-second sampling period after startup. The last committed state or checkpoint can be older while the decision is stable. These diagnostic times and counters describe the current process.
 
@@ -15,7 +15,7 @@ The browser uses local time by default. Optionally add `"timezone": "Asia/Ho_Chi
 
 ## Verify delivery and recovery after upgrade
 
-From C.3.2.2.1, replace the embedded dashboard binary using the existing service configuration. Schema 6, MQTT v1, warning thresholds and publisher settings stay unchanged. After startup confirm the subscription and fresh evaluation, then let the [delivery window](timing.md#telemetry-delivery) fill. Check the MOT and ENV limits on **System** and compare a stream with its expandable Node details summary. P95 needs 20 observations. A broker backlog can initially raise the late count.
+Use the existing service configuration. MQTT v1, warning thresholds and publisher settings stay unchanged. After startup confirm the subscription and fresh evaluation, then let the [delivery window](timing.md#telemetry-delivery) fill. Check the MOT and ENV limits on **System** and compare a stream with its expandable Node details summary. P95 needs 20 observations. A broker backlog can initially raise the late count.
 
 For a retained warning compare the primary reason with **Assessment details**, then select the transition number under **Reason at entry**. That transition's measurements and thresholds belong to its recorded policy. The live [recovery checks](warnings.md#current-recovery-checks) describe the next step. A blocked recovery has no progress bar. A pending recovery shows eligible time and can still be interrupted.
 
@@ -25,7 +25,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/warnings | jq -c '.error, (.sites[] | {si
 
 ## Check initialization after upgrade
 
-This refinement uses the existing schema 6. No new migration, policy change or baseline reset is needed when upgrading from C.3.2.2.
+Warning initialization continues to use the existing policy and baselines after the recorder migration.
 
 1. On **System**, check the subscription and last successful evaluation. On **Overview**, open **Site conditions → View assessment**. Inspect **Assessment details** and the individual monitoring nodes. Look for the configured policy and the actual reason a site is awaiting assessment.
 2. With the laboratory defaults, initial NORMAL needs 30 eligible seconds with the clearance score ceiling below 15, every monitored inclination below 0.5° and every signed trend below 0.15°/min. Maintenance and missing motion on any expected mount block clearance. A 0.60° reading can keep a site between NORMAL and the 1° inclination watch threshold indefinitely. A 4.6 score with every input present is compatible with this result. Provisional calibration alone does not block initialization.

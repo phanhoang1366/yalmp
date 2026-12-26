@@ -21,6 +21,11 @@ func (a *app) handler() http.Handler {
 		mux.HandleFunc(method+" /api/v1/nodes/{node}/maintenance", a.maintenanceHTTP)
 	}
 	mux.HandleFunc("GET /api/v1/sites", a.sites)
+	mux.HandleFunc("GET /api/v1/experiments/templates", a.experimentTemplates)
+	mux.HandleFunc("GET /api/v1/experiments", a.listExperiments)
+	mux.HandleFunc("GET /api/v1/experiments/{id}", a.readExperiment)
+	mux.HandleFunc("POST /api/v1/experiments", a.writeExperiment)
+	mux.HandleFunc("POST /api/v1/experiments/{id}/events", a.writeExperiment)
 	mux.HandleFunc("GET /api/v1/warnings", a.currentWarnings)
 	mux.HandleFunc("GET /api/v1/warnings/history", a.warningHistory)
 	mux.HandleFunc("GET /api/v1/warnings/timeline", a.warningTimeline)

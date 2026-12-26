@@ -1,0 +1,133 @@
+#experiments {
+  overflow-wrap: anywhere;
+}
+#expControls {
+  display: block;
+  min-width: 0;
+  max-width: 48rem;
+}
+#experiments form {
+  display: grid;
+  gap: 0.75rem;
+  align-items: end;
+}
+#experiments .expFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem;
+}
+#experiments .expFields:empty {
+  display: none;
+}
+#experiments .expFields label,
+#experiments form > label {
+  display: grid;
+  gap: 0.25rem;
+  align-content: end;
+}
+#experiments input:not([type="checkbox"]),
+#experiments textarea {
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  padding: 0.45rem;
+  min-width: 0;
+  width: 100%;
+}
+#experiments select {
+  min-width: 0;
+}
+#expSite {
+  max-width: min(56vw, 30rem);
+}
+#experiments legend {
+  margin-bottom: 0.3rem;
+}
+#experiments fieldset {
+  min-width: 0;
+}
+#experiments p {
+  margin: 0.5rem 0;
+}
+#experiments .expTitle,
+#experiments .expButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+#experiments .expTitle {
+  justify-content: space-between;
+}
+#experiments .expTitle h2 {
+  margin: 0.4rem 0;
+}
+#experiments .expButtons,
+#expControls > details,
+#expParameters small,
+#expNotice:not(:empty),
+#expProblem:not(:empty) {
+  margin: 0.75rem 0;
+}
+#expNotice:not(:empty) {
+  color: var(--accent);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding: 0.3rem 0;
+  z-index: 1;
+}
+#experiments button {
+  min-height: 44px;
+  justify-self: start;
+}
+#experiments button.primary {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: var(--accent);
+}
+#experiments button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#experiments .expStep {
+  border-block: 1px solid var(--line);
+  margin: 0.85rem 0;
+  padding: 0.8rem 0;
+}
+#expPhase {
+  color: var(--accent);
+  font-weight: 600;
+}
+#expReview {
+  margin-top: 1.5rem;
+}
+#experiments .expNotes {
+  white-space: pre-wrap;
+}
+#experiments table {
+  margin: 0.65rem 0;
+}
+@media (max-width: 540px) {
+  nav {
+    gap: 0 0.35rem;
+  }
+  nav a span {
+    display: none;
+  }
+  nav a {
+    padding: 0.5rem 0;
+  }
+  #experiments .expButtons button {
+    flex: 1 1 8rem;
+  }
+  #experiments .expFields:has(select[name="unit"]) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  #experiments .line {
+    align-items: start;
+  }
+}

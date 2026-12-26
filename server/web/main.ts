@@ -1,6 +1,7 @@
 import { get, escapeText, table, paint } from "./ui";
 import { deliveryTable, type Delivery } from "./delivery";
 import { WarningDashboard } from "./warnings";
+import { updateExperiments } from "./experiments";
 import { HistoryChart } from "./chart";
 import { renderSites, type Sites } from "./assessment";
 import { maintenanceLabel, management, type Maintenance } from "./maintenance";
@@ -374,7 +375,9 @@ function eventName(e: MotionEvent) {
 }
 function render() {
   const page = location.hash.split("/")[0].slice(1);
-  const view = ["system", "node", "site"].includes(page) ? page : "overview";
+  const view = ["system", "node", "site", "experiments"].includes(page)
+    ? page
+    : "overview";
   for (const link of document.querySelectorAll<HTMLAnchorElement>("nav a")) {
     const id = link.hash.slice(1);
     el(id).hidden = id !== view;
@@ -390,6 +393,7 @@ function render() {
       ? "Broker unavailable. Showing stored readings."
       : "";
   warning.hidden = !warning.textContent;
+  updateExperiments(view, sites, nodes, failed);
   warnings.update(view, sites, nodes, failed);
   if (!stats) return;
   geography.update(view, nodes, stats.maps, stats.now, failed || !stats.mqtt);

@@ -6,14 +6,19 @@
     <title>SlopeWatch</title>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/warnings.css" />
+    <link rel="stylesheet" href="/experiments.css" />
   </head>
   <body>
     <header>
       <div class="wrap">
         <strong>SlopeWatch</strong>
         <nav aria-label="Monitoring">
-          <a href="#overview">Overview</a><a href="#site">Site assessment</a
-          ><a href="#node">Node details</a><a href="#system">System</a>
+          <a href="#overview">Overview</a
+          ><a href="#site" aria-label="Site assessment"
+            >Site<span> assessment</span></a
+          ><a href="#node" aria-label="Node details"
+            >Node<span> details</span></a
+          ><a href="#experiments">Experiments</a><a href="#system">System</a>
         </nav>
         <span id="sync" role="status">Connecting…</span>
       </div>
@@ -123,6 +128,23 @@
         <div id="history"></div>
         <div id="location" hidden></div>
         <div id="diagnostics"></div>
+      </section>
+      <section id="experiments" hidden>
+        <div class="line">
+          <h1>Experiments</h1>
+          <label id="expPicker"
+            >Site
+            <select id="expSite"></select
+          ></label>
+          <a id="expBack" href="#experiments" hidden>All experiments</a>
+        </div>
+        <div id="expProblem" class="warn" role="alert"></div>
+        <div id="expIntro"></div>
+        <div id="expNotice" role="status"></div>
+        <fieldset id="expControls" disabled></fieldset>
+        <div id="expLive"></div>
+        <div id="expReview"></div>
+        <div id="expList"></div>
       </section>
       <section id="system" hidden>
         <h1>System</h1>

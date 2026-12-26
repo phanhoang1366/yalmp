@@ -50,12 +50,17 @@ func (c adminAccess) authorized(r *http.Request) bool {
 }
 func (m maintenance) tag() string { return strconv.Quote(strconv.FormatInt(m.ID, 10)) }
 
+func (c adminAccess) allowsWrite(r *http.Request, action string) bool {
+	return c.authorized(r) && len(r.Header.Values("Origin")) == 1 && r.Header.Get("Origin") == c.origin &&
+		len(r.Header.Values("X-Slopewatch-Action")) == 1 && r.Header.Get("X-Slopewatch-Action") == action &&
+		http.NewCrossOriginProtection().Check(r) == nil
+}
+
 func (a *app) maintenanceHTTP(w http.ResponseWriter, r *http.Request) {
 	node := r.PathValue("node")
 	action := "show"
 	if r.Method == "PUT" || r.Method == "DELETE" {
-		if !a.admin.authorized(r) || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != a.admin.origin ||
-			r.Header.Get("X-Slopewatch-Action") != "maintenance" || http.NewCrossOriginProtection().Check(r) != nil {
+		if !a.admin.allowsWrite(r, "maintenance") {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

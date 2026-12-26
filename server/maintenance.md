@@ -4,7 +4,7 @@ Maintenance marks intentional downtime for one known node. It works with either 
 
 ## Upgrade and local controls
 
-Back up the SQLite database as described in the [deployment guide](README.md) before opening it with the new binary. The service and CLI both apply migrations through 004 on open. Older binaries require a matching backup. Use the same binary for CLI and service. No additional process or site file is needed for maintenance.
+Back up the SQLite database as described in the [deployment guide](README.md) before opening it with the new binary. The service and CLI both apply migrations through 007 on open. Older binaries require a matching backup. Use the same binary for CLI and service. No additional process or site file is needed for maintenance. The same authorized dashboard accounts can [record experiments](experiments.md).
 
 For the example systemd installation, run the following on the server with the service running and its WAL already open. Adapt SW_DB for a different installation. For a local test database use the same commands without sudo.
 
