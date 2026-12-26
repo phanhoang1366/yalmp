@@ -20,8 +20,17 @@ export function siteClock(name?: string) {
   } catch {
     f = full;
   }
+  const time = new Intl.DateTimeFormat(undefined, {
+    timeZone: f.resolvedOptions().timeZone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
   return {
     zone: f.resolvedOptions().timeZone,
+    time: (t: number) => time.format(t),
     stamp: (t: number) => f.format(t),
   };
 }

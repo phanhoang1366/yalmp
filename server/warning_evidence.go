@@ -33,6 +33,7 @@ type warningFrame struct {
 	Clocks               map[string]evidenceClock `json:"observations"`
 	quality              string
 	Latest               int64    `json:"last_eligible_at,omitempty"`
+	ObservationMinimum   float64  `json:"minimum_observation_coverage"`
 	ClearCeiling         float64  `json:"clearance_score_ceiling"`
 	ClearFraction        float64  `json:"clearance_coverage"`
 	Blocks               []string `json:"clearance_blocks"`
@@ -76,6 +77,7 @@ func (p warningProfile) movement(s saiProfile, n saiNode) motionEvidence {
 
 func (p warningProfile) evidence(s saiProfile, r saiResult) warningFrame {
 	b := warningFrame{Result: r, Clocks: map[string]evidenceClock{}, Motion: []motionEvidence{}, Blocks: []string{}, scoreReady: true}
+	b.ObservationMinimum = s.Minimum
 	expected := map[string]bool{}
 	for _, n := range r.Nodes {
 		if n.expectsMotion {

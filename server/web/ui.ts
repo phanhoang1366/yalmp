@@ -1,3 +1,10 @@
+// Round before adding a sign so a tiny trend never reads as ±0.00.
+export function fixed(n: number, digits = 2, signed = false) {
+  const value = n.toFixed(digits);
+  if (Number(value) === 0) return (0).toFixed(digits);
+  return (signed && n > 0 ? "+" : "") + value;
+}
+
 export const escapeText = (s: unknown) =>
   String(s)
     .replaceAll("&", "&amp;")

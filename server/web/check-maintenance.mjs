@@ -103,7 +103,7 @@ try {
       await start.click();
       await end.waitFor();
       await page.getByRole("link", { name: "Overview", exact: true }).click();
-      await page.locator("#sites").getByText("Assessment paused").waitFor();
+      await page.locator("#sites").getByText("Monitoring is paused").waitFor();
       assert.match(
         await page.locator("#nodes").innerText(),
         /Maintenance until manually disabled\s+Disconnected/,
@@ -118,7 +118,7 @@ try {
       }
       await page
         .locator("#sites")
-        .getByText("Assessment unavailable")
+        .getByText("Slope Anomaly Index unavailable")
         .waitFor();
       assert.equal(await page.locator("#sites dl").count(), 0);
       await page.locator("#sites").scrollIntoViewIfNeeded();
@@ -164,7 +164,10 @@ try {
       await page.evaluate(() =>
         document.dispatchEvent(new Event("visibilitychange")),
       );
-      await page.locator("#sites").getByText("Assessment degraded").waitFor();
+      await page
+        .locator("#sites")
+        .getByText("Environmental measurements are unavailable")
+        .waitFor();
       const partial = await page.locator("#sites").innerText();
       assert.match(partial, /Environmental measurements are unavailable/);
       assert.match(partial, /iphone6s-01/);

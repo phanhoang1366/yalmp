@@ -1,4 +1,5 @@
 import { local } from "./time";
+import { fixed } from "./ui";
 import { duration as elapsed } from "./diagnostics";
 type Quality = {
   state: string;
@@ -230,9 +231,7 @@ function measure(
   precision = 2,
   signed = false,
 ) {
-  return n == null
-    ? label(q.state)
-    : (signed && n > 0 ? "+" : "") + n.toFixed(precision) + unit;
+  return n == null ? label(q.state) : fixed(n, precision, signed) + unit;
 }
 export function renderSites(
   root: HTMLElement,
@@ -282,7 +281,7 @@ export function renderSites(
       if (node && b) {
         row(
           "Reference roll / pitch",
-          b.roll_deg.toFixed(2) + "° / " + b.pitch_deg.toFixed(2) + "°",
+          fixed(b.roll_deg) + "° / " + fixed(b.pitch_deg) + "°",
         );
         row("Baseline " + b.revision, stamp(b.established_at));
         row(

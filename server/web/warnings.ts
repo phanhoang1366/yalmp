@@ -1,4 +1,4 @@
-import { get, el, paint, escapeText as esc } from "./ui";
+import { get, el, paint, fixed, escapeText as esc } from "./ui";
 import { type Sites, type Site, siteReason, renderSites } from "./assessment";
 import { local, siteClock } from "./time";
 import { Timeline } from "./timeline";
@@ -17,6 +17,8 @@ import {
   names,
   mainReason,
   modeLabel,
+  notice,
+  observationStatus,
 } from "./decision";
 import type { Station } from "./main";
 
@@ -72,10 +74,18 @@ function nodeDetails(
         .filter(Boolean)
         .join(" · ");
       const reasons = Object.entries(node?.features ?? {})
-        .map(
-          ([k, f]) =>
-            `<li>${esc(names[k])} · ${esc(explain(f.quality))}${f.at ? " · " + esc(clock.stamp(f.at)) : ""}</li>`,
-        )
+        .map(([k, f]) => {
+          const details = [
+            names[k],
+            observationStatus(f, v?.minimum_observation_coverage) ||
+              "Available",
+            f.window_s && f.samples + " samples in " + f.window_s + " s",
+            f.eligible_ms != null && f.eligible_ms / 1000 + " s observed",
+            f.at && clock.stamp(f.at),
+            f.at && r && (r.at - f.at) / 1000 + " s before evaluation",
+          ];
+          return `<li>${esc(details.filter(Boolean).join(" · "))}</li>`;
+        })
         .join("");
       return `<div class="member"><div><a href="#node/${encodeURIComponent(id)}">${esc(id)}</a>
   <small>${esc(status)}${stale ? " · Last snapshot" : ""}</small></div>
@@ -111,38 +121,38 @@ function overview(
   const rows = sites.map((s) => {
     const v = checkedView(w, s.id),
       summary = v?.summary ?? data?.summaries[s.id];
-    const reason =
-      data && (!v || v.assessment.quality === data.summaries[s.id]?.state)
-        ? siteReason(data, s)
-        : "";
     const c = !stale && v ? candidates(v)[0] : undefined;
+    const fallback = !v && data ? siteReason(data, s) : "";
     const first =
-      data &&
-      s.nodes.find(
-        (n) =>
-          data.assessments[n.id]?.contributing &&
-          data.assessments[n.id].movement.inclination_deg != null,
-      );
+      !v && data
+        ? s.nodes.find(
+            (n) =>
+              data.assessments[n.id]?.contributing &&
+              data.assessments[n.id].movement.inclination_deg != null,
+          )
+        : undefined;
     const selected = v?.assessment.features?.T;
-    const measurement = v
-      ? v.assessment.status !== "unavailable" && selected?.available
+    const measurement = first
+      ? data?.assessments[first.id].movement.inclination_deg
+      : selected?.available && v?.assessment.status !== "unavailable"
         ? selected.value
-        : null
-      : first && data?.assessments[first.id].movement.inclination_deg;
-    const source = v ? selected?.node : first?.id;
+        : null;
+    const source = first?.id ?? selected?.node;
     const title = v
       ? level(v.state, !!stale || !v.supported)
       : "Warning unavailable";
-    const note = stale || (v ? mainReason(v, reason) : reason);
+    const note = stale || (v && w ? mainReason(v, w.profile) : fallback);
+    const showAngle =
+      source && measurement != null && !stale && !note.includes(source);
     return `<div class="siteRow">
-  <div><h3><a href="${siteLink(s.id)}">${esc(s.name)}</a></h3><small>${esc(counts(summary))}</small></div>
-  <div>${title}<small>Assessment ${esc(stale && v ? "unavailable" : (summary?.state ?? "unavailable"))}</small>${v ? `<small>Evidence ${esc(stale ? "unavailable" : v.quality)}</small>` : ""}</div>
-  <div>${v && !stale ? score(v.assessment) : "SAI unavailable"}${source && measurement != null && !stale ? `<small>${esc(source)} · ${measurement.toFixed(2)}°</small>` : ""}</div>
-  <div>${esc(note)}${c ? `<small>${esc(candidateLabel(c))} · ${progress(c)} eligible</small>` : ""}<a href="${siteLink(s.id)}" aria-label="View assessment for ${esc(s.name)}">View assessment →</a></div></div>`;
+  <div><h3><a href="${siteLink(s.id)}">${esc(s.name)}</a></h3><small>${esc(counts(summary))}${stale ? " · Last snapshot" : ""}</small></div>
+  <div>${title}<small>${esc(note)}</small>${c ? `<small>${esc(candidateLabel(c))} · ${progress(c)}</small>` : ""}</div>
+  <div>${score(!stale ? v?.assessment : undefined)}${showAngle ? `<small>${esc(source)} · ${fixed(measurement)}°</small>` : ""}</div>
+  <div><a href="${siteLink(s.id)}" aria-label="View assessment for ${esc(s.name)}">View assessment →</a></div></div>`;
   });
   paint(
     root,
-    `<h2>Experimental site warnings</h2><small>Shadow mode · No external alerts are issued.</small>${rows.join("")}`,
+    `<h2>Site conditions</h2><small>${notice}</small>${rows.join("")}`,
   );
 }
 function system(w: Warnings | undefined, error: string) {
@@ -165,7 +175,7 @@ function system(w: Warnings | undefined, error: string) {
     "Warning profile": p.id + " v" + p.version,
     "Scoring profile": p.scoring_profile + " v" + p.scoring_version,
     "Evaluation cadence": p.interval_ms + " ms",
-    "Last evaluation": last(w.evaluated_at),
+    "Last successful evaluation": last(w.evaluated_at),
     "Last committed state or checkpoint": last(w.last_commit_at),
     "Sample cadence and retention":
       w.sample_interval_ms / 1000 + " s · " + w.retention_days + " days",
@@ -219,7 +229,8 @@ export class WarningDashboard {
     failed: boolean,
   ) {
     const changed = this.view !== view;
-    this.sites = sites;
+    if (!this.sites || !sites || !(sites.at < this.sites.at))
+      this.sites = sites;
     this.nodes = nodes;
     this.failed = failed;
     this.view = view;
@@ -235,6 +246,15 @@ export class WarningDashboard {
     try {
       const snapshot = await get<Warnings>("warnings", 4000);
       if (!snapshot.sites || !snapshot.profile) throw Error();
+      if (this.data && snapshot.evaluated_at < this.data.evaluated_at) {
+        // Never roll a decision back to an older API snapshot, even on
+        // restart. Invalidate progress until the evaluator catches up.
+        this.error = snapshot.error
+          ? explain(snapshot.error)
+          : "Evaluation is outdated.";
+        this.draw();
+        return;
+      }
       this.data = snapshot;
       this.error = snapshot.error ? explain(snapshot.error) : "";
       const remaining =
@@ -332,22 +352,17 @@ export class WarningDashboard {
       this.previousID = site.id;
     }
     const clock = siteClock(site.timezone);
-    const reason =
-      this.sites &&
-      (!v || v.assessment.quality === this.sites.summaries[site.id]?.state)
-        ? siteReason(this.sites, site)
-        : "";
     const live = v && data?.evaluated_at && v.assessment?.features;
     paint(
       el("decision"),
       v && data
-        ? decision(v, data.profile, clock, mainReason(v, reason), status)
-        : `<h2>${esc(site.name)}</h2>${esc(reason)}`,
+        ? decision(v, data, clock, status)
+        : `<h2>${esc(site.name)}</h2>${esc(this.sites ? siteReason(this.sites, site) : "")}`,
     );
     paint(
       el("contributions"),
       v && live
-        ? `<h2>${status ? "Last recorded evidence" : "Score contributions"}</h2><small>${esc(clock.stamp(v.assessment.at))} · ${esc(v.assessment.profile)} v${v.assessment.version} · ${esc(v.assessment.quality)} assessment</small>${contributions(v.assessment, clock)}`
+        ? `<h2>${status ? "Last recorded measurements" : "Score contributions"}</h2><small title="${esc(clock.stamp(v.assessment.at))}">Evaluated ${esc(status ? clock.stamp(v.assessment.at) : clock.time(v.assessment.at))}</small>${contributions(v.assessment, clock, v.minimum_observation_coverage)}`
         : "",
     );
     paint(

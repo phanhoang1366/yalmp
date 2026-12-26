@@ -11,12 +11,43 @@ The dashboard displays experimental **shadow** decisions for controlled monitori
 
 The browser uses local time by default. Optionally add `"timezone": "Asia/Ho_Chi_Minh"` to a site object in the sites file. Use an IANA zone installed on the server. This changes the presentation of that site's assessment and transition times without changing its policy digest. The chart legend names the browser's resolved zone, which may use an equivalent alias. An unsupported browser zone falls back to local time. Node charts and the System page retain their original local clock.
 
+**System check** is the server time of the system status poll, normally every three seconds. **Evaluated** is the scoring time for the warning snapshot, normally refreshed every second on the site page. Either can be newer. The displays include their time zones. Expand **Measurement details** for the exact scoring time.
+
+## Check initialization after upgrade
+
+This refinement uses the existing schema 6. No new migration, policy change or baseline reset is needed when upgrading from C.3.2.2.
+
+1. On **System**, check the subscription and last successful evaluation. On **Overview**, open **Site conditions → View assessment**. Inspect **Assessment details** and the individual monitoring nodes. Look for the configured policy and the actual reason a site is awaiting assessment.
+2. With the laboratory defaults, initial NORMAL needs 30 eligible seconds with the clearance score ceiling below 15, every monitored inclination below 0.5° and every signed trend below 0.15°/min. Maintenance and missing motion on any expected mount block clearance. A 0.60° reading can keep a site between NORMAL and the 1° inclination watch threshold indefinitely. A 4.6 score with every input present is compatible with this result. Provisional calibration alone does not block initialization.
+3. For a quiet, fully installed test site, observe the eligible seconds and the recorded entry. If progress stalls, compare successive snapshots. Confirm the expected members, references and time windows before investigating delivery. Do not re-zero a displaced mount to clear the indicator.
+
+Run this read-only check locally on the VM. Inspect several consecutive evaluations. The same snapshot includes both the selected score and the per-node failures.
+
+```sh
+curl -fsS http://127.0.0.1:8080/api/v1/warnings | jq '
+  .error, (.sites[] | {site,at,state,quality,blocked,last_interruption,
+    timers:[.candidates[]? | {rule,eligible_ms,required_ms}],
+    motion:[.assessment.nodes[]? | {node,connectivity,
+      tilt:(.features.T | {quality,samples,eligible_ms,coverage,short_receipt_span,at}),
+      trend:.features.D.quality,vibration:.features.V.quality}]})'
+```
+
+### When one mount supplies no inclination
+
+The server accepts an eligible zero-point pair. A stationary gateway can supply it alone. A comparison group only checks disagreement. A baseline belongs to the site, installation and node. A new acquisition session starts a new quiet window. Reporting describes diagnostics and an available reference describes calibration. Neither guarantees enough quiet observations.
+
+For the default five-second inclination window, four seconds must be covered by eligible source observations. A second check requires at least three seconds between the first and last server receipts, plus one nominal second. For example, 3.533 seconds covered gives 70.66%. Even 90% capture coverage can fail if readings arrive in pairs. A missing inclination withholds its paired trend. Vibration uses its own 60-second window. The contribution table shows the individual reasons when nodes fail different checks.
+
+The subscriber now flushes queued stationary motion once the current burst drains. This can increase SQLite commits at low traffic and removes up to one 250 ms batching interval. QoS 1 still waits for commit. A reading arriving after the evaluation cannot count for that tick. Compare `seen_ms - at_ms` in the motion CSV export and check clock alignment on both hosts. The gateway's source time is serial receipt time.
+
+Alternating delays around one second and a few hundred milliseconds are consistent with the [gateway outbox](../landslided/landslided/delivery.py) collecting packets for the [example configuration's](../landslided/config.toml) one-second flush interval. Verify the deployed configuration. For a separate controlled gateway test, try `flush_interval_s = 0.1` under `[storage]` with the outbox enabled. Compare delivery delays, window failures and storage writes before and after. Shorter batching can increase writes. This server upgrade changes no publisher settings.
+
 ## Reading a decision
 
 Follow **View assessment** on Overview, or open `/#site/lab-01` using a configured ID. The selector updates the URL. An unknown ID displays the first available site with a notice. The history range is saved locally.
 
 * Read the state, evidence quality and time of the last eligible observation together. **Retained** means the current evidence does not support the displayed level, or the dashboard cannot verify current support. This can occur during recovery as well as telemetry loss. The last eligible observation may belong to just one channel. The entry time and rule refer to the last confirmed transition. Select its number to inspect the stored decision.
-* The progress bar shows eligible seconds from paired observation and evaluation clocks. Holding a position for the displayed wall time cannot guarantee a transition. The highest active escalation appears first. Expand the other candidates and decision checks for movement overrides, clearance requirements, reset reasons and diagnostic codes. The browser never advances timers. A failed or overdue update hides progress and retains the last received warning. A one-tick reset can pass between polls.
+* The progress bar shows eligible seconds from paired observation and evaluation clocks. Holding a position for the displayed wall time cannot guarantee a transition. Motion and environmental observations advance independently. The highest active escalation appears first. Expand **Assessment details** for movement overrides, clearance requirements, the last interruption and diagnostic codes. A failed or overdue update hides progress and retains the last received warning. A retained state shows the [last supporting observation](warnings.md#initialization-diagnostics) when known.
 * A complete SAI uses a 0–100 scale. A partial result shows observed points and available feature weight. Its range covers missing mathematical contributions for that selection only. It gives no confidence interval, probability or guarantee about future selections. Observation coverage in a measurement row describes its own window and can differ from the available weight.
 * Point bars share a 100-point scale. Inclination and trend use the selected pair. Soil level and wetting trend use the same selected soil source. Older decisions with only a combined soil contribution retain that value. The display never redistributes missing points. Surface wetness measures time on a wet plate. Relative soil moisture depends on its calibration references.
 * Open each monitoring node to see sensor support, feature quality, acquisition times, baseline and available calibration details. A reporting node need not win a feature. Disagreement appears only for comparisons recorded by the backend. Follow the node ID for its measurements, ADC comparison and maintenance controls.

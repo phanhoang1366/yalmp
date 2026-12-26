@@ -13,8 +13,11 @@ func (a *app) currentWarnings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "warning evaluator unavailable", 503)
 		return
 	}
-	snap := svc.published.Load()
-	t := now()
+	reply(w, a.warningResponse(svc.published.Load(), now()), nil)
+}
+
+func (a *app) warningResponse(snap *warningSnapshot, t int64) object {
+	svc := a.warnings
 	failure := snap.failure
 	if failure == "" {
 		switch {
@@ -40,8 +43,8 @@ func (a *app) currentWarnings(w http.ResponseWriter, r *http.Request) {
 		}
 		sites[id] = v
 	}
-	reply(w, object{"mode": svc.profile.Mode, "profile": svc.profile, "now": t, "evaluated_at": snap.at, "error": failure, "sites": sites,
-		"last_commit_at": svc.lastCommit.Load(), "last_sample_at": svc.lastSample.Load(), "sample_errors": svc.sampleErrors.Load(), "sample_interval_ms": sampleInterval, "retention_days": a.db.days}, nil)
+	return object{"mode": svc.profile.Mode, "profile": svc.profile, "now": t, "evaluated_at": snap.at, "error": failure, "sites": sites,
+		"last_commit_at": svc.lastCommit.Load(), "last_sample_at": svc.lastSample.Load(), "sample_errors": svc.sampleErrors.Load(), "sample_interval_ms": sampleInterval, "retention_days": a.db.days}
 }
 
 func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {

@@ -59,7 +59,7 @@
   gap: 0.5rem 1.5rem;
 }
 .siteRow {
-  grid-template-columns: 1fr 0.82fr 1fr 1.25fr;
+  grid-template-columns: 1fr 1.35fr 1.15fr auto;
   border-bottom: 1px solid var(--line);
   padding: 1rem 0;
   font-size: 0.95rem;
@@ -71,7 +71,6 @@
 }
 .siteRow > div:last-child > a {
   display: block;
-  margin-top: 0.3rem;
 }
 .decisionTimes button.entry {
   padding: 0;
@@ -90,7 +89,7 @@
   font-size: 1.55rem;
 }
 .decisionGrid p {
-  max-width: 54ch;
+  text-wrap: pretty;
 }
 .scoreLine {
   font-size: 1.06rem;
@@ -112,8 +111,10 @@
   padding: 0.35rem 0;
 }
 .nextStep {
-  min-height: 5rem;
   padding-top: 0.7rem;
+}
+.monitoring {
+  margin-top: 0.75rem;
 }
 .candidate {
   padding-bottom: 0.3rem;
@@ -302,9 +303,6 @@
   .siteRow {
     column-gap: 0.8rem;
   }
-  .siteRow > div:last-child {
-    grid-column: 1/-1;
-  }
   #contributions td,
   #transitions td {
     grid-template-columns: 30% minmax(0, 1fr);
@@ -325,10 +323,7 @@
     letter-spacing: -0.015em;
   }
   .siteRow {
-    grid-template-columns: 1fr 1fr;
-  }
-  .siteRow > div:nth-child(3) {
-    grid-column: 1/-1;
+    grid-template-columns: 1fr;
   }
   #transitions > details > summary {
     grid-template-columns: 1fr;

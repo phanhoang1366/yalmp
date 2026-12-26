@@ -100,6 +100,14 @@ The current endpoint reads the last committed evaluator snapshot. GET requests n
 
 For 33 observed points and 0.70 weight, the selected-evidence interval is [33,63]. WATCH may qualify. The upper endpoint alone cannot qualify for WARNING. Bounds describe missing mathematical terms for the selected sensors only. They are neither probabilities nor guarantees about future selections.
 
+### Initialization diagnostics
+
+See [checking a site after upgrade](warning-dashboard.md#check-initialization-after-upgrade). A score alone cannot establish NORMAL. On an unassessed site, inspect `blocked` for the clearance checks as well as `clearance_blocks` for missing live evidence. The `critical:`, `warning:` and `watch:` prefixes describe higher score rules. Being below those thresholds does not block NORMAL. An active initial timer is the existing `initial_normal` candidate. Its evidence keys include every required mount regardless of the source selected for scoring.
+
+* `minimum_observation_coverage` is the scoring profile's window minimum. In a point window, `short_receipt_span: true` means the first-to-last receipt interval plus one nominal step fell short of the required time. This check is separate from measured source-time coverage. A missing current T suppresses D even if its raw slope is present.
+* `last_interruption` keeps the first reset from the most recent interrupted tick, including that tick's time and applicable clearance blocks. The current tick's full list remains in `resets`. This diagnostic clears on transition or restart. It carries no eligible time.
+* `last_support_at` starts with the latest acquisition in the winning proof. While supported it tracks the latest observation used by a qualifying activation or NORMAL clearance check. Unrelated eligible channels can still advance `last_evidence_at`. The support time uses existing checkpoints, can lag on restart, and can be absent for a state retained from an earlier binary. No historical time is inferred.
+
 ### Example site objects
 
 These excerpts come from `TestShadowScheduledCases` with a motion-only site. Values are rounded here for readability. The missing environmental weight makes all four observed scores partial. After telemetry loss the final example retains CRITICAL with no supporting measurement.

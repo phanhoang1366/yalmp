@@ -360,7 +360,7 @@ try {
           .click();
         await page
           .locator("#decision")
-          .getByText(/Shadow mode/)
+          .getByText(/Experimental monitoring/)
           .waitFor();
         await page.locator("#contributions table").waitFor();
         await page.locator("#sitePlot svg").waitFor();

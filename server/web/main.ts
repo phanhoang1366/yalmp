@@ -4,7 +4,7 @@ import { HistoryChart } from "./chart";
 import { renderSites, type Sites } from "./assessment";
 import { maintenanceLabel, management, type Maintenance } from "./maintenance";
 let sites: Sites | undefined;
-import { local } from "./time";
+import { local, siteClock } from "./time";
 import { Geography, type Provider } from "./geography";
 import { diagnostics, duration } from "./diagnostics";
 export type Reading = {
@@ -115,11 +115,12 @@ const warnings = new WarningDashboard();
 detailChart.onRange = () => geography.range(detailChart.seconds);
 const warn = (s: string) => '<span class="warn">' + escapeText(s) + "</span>";
 const when = (at: number | null) => (at ? local(at) : "Never");
-let receivedAt = Date.now();
+const systemClock = siteClock();
+let receivedAt = performance.now();
 const absolute = new Set<number>();
 function age(at: number | null) {
   if (!at || !stats) return "Never";
-  const elapsed = stats.now + Date.now() - receivedAt - at;
+  const elapsed = stats.now + performance.now() - receivedAt - at;
   const stamp = local(at);
   const relative =
     elapsed < 0 ? "Clock ahead" : duration(elapsed / 1000) + " ago";
@@ -136,8 +137,9 @@ document.addEventListener("click", (e) => {
   }
   target.textContent = absolute.has(at)
     ? when(at)
-    : duration(Math.max(0, stats!.now + Date.now() - receivedAt - at) / 1000) +
-      " ago";
+    : duration(
+        Math.max(0, stats!.now + performance.now() - receivedAt - at) / 1000,
+      ) + " ago";
 });
 const label = (s: string) =>
   s.charAt(0).toUpperCase() + s.slice(1).replaceAll("_", " ");
@@ -574,6 +576,7 @@ async function poll() {
   polling = true;
   try {
     const s = await get<Stats>("system");
+    const checked = performance.now();
     const list = await get<Station[]>("nodes");
     while (list.length % 100 === 0 && list.length && list.length < 1000) {
       const next = await get<Station[]>(
@@ -590,12 +593,14 @@ async function poll() {
       : { sites: [], assessments: {}, summaries: {}, at: s.now };
     nodes = list;
     stats = s;
-    receivedAt = Date.now();
+    receivedAt = checked;
     failed = false;
-    el("sync").textContent = "Updated " + new Date(s.now).toLocaleTimeString();
+    el("sync").textContent = "System check " + systemClock.time(s.now);
+    el("sync").title = "System status as of " + local(s.now);
   } catch {
     failed = true;
-    el("sync").textContent = "Update failed";
+    el("sync").textContent = "System check failed";
+    el("sync").removeAttribute("title");
   } finally {
     polling = false;
     timer = window.setTimeout(

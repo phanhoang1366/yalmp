@@ -23,6 +23,7 @@ type saiMetric struct {
 	Samples          int      `json:"samples"`
 	Coverage         *float64 `json:"coverage,omitempty"`
 	Eligible         int64    `json:"eligible_ms,omitempty"`
+	ShortReceiptSpan bool     `json:"short_receipt_span,omitempty"`
 	Active           *int64   `json:"active_ms,omitempty"`
 }
 type saiFeature struct {

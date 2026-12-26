@@ -1,4 +1,4 @@
-import { escapeText as esc, table } from "./ui";
+import { escapeText as esc, fixed, table } from "./ui";
 import { duration } from "./diagnostics";
 import type { Clock } from "./time";
 import type { Sites } from "./assessment";
@@ -13,6 +13,7 @@ export type Metric = {
   window_s?: number;
   samples: number;
   coverage?: number;
+  short_receipt_span?: boolean;
   eligible_ms?: number;
   active_ms?: number;
   component_weight?: number;
@@ -78,6 +79,7 @@ export type Profile = {
   critical_deg_min: number;
   release_deg_min: number;
   minimum_clear_fraction: number;
+  initial_normal_s: number;
   watch: Tier;
   warning: Tier;
   critical: Tier;
@@ -118,6 +120,14 @@ export type View = {
   last_rule?: string;
   last_eligible_at?: number;
   last_evidence_at?: number;
+  last_support_at?: number;
+  last_interruption?: {
+    at: number;
+    rule: string;
+    node?: string;
+    reason: string;
+    blocked?: string[];
+  };
   mode: string;
   policy_digest: string;
   entry_policy_digest?: string;
@@ -127,6 +137,7 @@ export type View = {
   reasons: string[];
   blocked: string[];
   clearance_blocks: string[];
+  minimum_observation_coverage?: number;
   clearance_coverage: number;
   clearance_score_ceiling: number;
   active_overrides: string[];
@@ -187,13 +198,17 @@ const units: Record<string, string> = {
 };
 export const pct = (n: number) => Number((100 * n).toFixed(1)) + "%";
 const words = (key: string) => key.replaceAll("_", " ");
+export const notice =
+  "Experimental monitoring. External notifications are disabled.";
+export const stateName = (state: string) =>
+  state === "UNASSESSED" ? "Awaiting assessment" : state;
 export const modeLabel = (mode: string) =>
   mode === "shadow" ? "Shadow mode" : words(mode);
 const messages: Record<string, string> = {
   initial_normal: "Initial monitoring conditions held",
   recovery_confirmed: "Recovery conditions held",
   progressive_critical: "Progressive movement confirmed",
-  score_watch: "Observed points sustained the watch threshold",
+  score_watch: "The score stayed at or above the watch threshold",
   score_warning: "Sustained warning score with supporting movement",
   score_critical: "Sustained critical score with supporting movement",
   inclination_watch: "Sustained inclination reached the watch threshold",
@@ -201,11 +216,11 @@ const messages: Record<string, string> = {
   inclination_critical: "Sustained inclination reached the critical threshold",
   movement_required: "Eligible movement evidence is required",
   movement_below_threshold: "Movement is below the required threshold",
-  score_below_threshold: "Observed points are below the threshold",
+  score_below_threshold: "Score below the threshold",
   score_evidence_unavailable: "Score evidence is no longer eligible",
   progress_unconfirmed: "Continued movement is unconfirmed",
   vibration_only: "Vibration alone cannot trigger a watch",
-  displacement_persists: "Inclination remains above the release limit",
+  displacement_persists: "Inclination has not fallen below the limit",
   rate_not_clear: "The movement rate is missing or too high",
   release_score_not_met:
     "The clearance ceiling has not fallen below the release score",
@@ -214,14 +229,14 @@ const messages: Record<string, string> = {
   sensor_disagreement: "Sensors disagree within a comparison group",
   maintenance_active: "Monitoring is paused for one or more nodes",
   stale_evidence: "Recent evidence is unavailable",
-  insufficient_evidence: "Insufficient eligible coverage for clearance",
+  insufficient_evidence: "Too few eligible observations for clearance",
   movement_incomplete: "Incomplete movement evidence",
   ineligible_clock: "Observation timing is ineligible",
   insufficient_coverage: "Insufficient observation coverage",
   insufficient_history: "Waiting for enough history",
   insufficient: "Too few recent readings",
   trend_unavailable: "Trend unavailable",
-  tilt_unavailable: "Inclination unavailable",
+  tilt_unavailable: "Requires current inclination",
   baseline_required: "An inclination baseline is required",
   noisy: "Noisy measurements",
   no_readings: "No observations",
@@ -243,7 +258,11 @@ const messages: Record<string, string> = {
   evaluation_failed: "Evaluation failed",
   persistence_failed: "Decision could not be saved",
   state_retained: "Current evidence does not support the retained level",
-  awaiting_confirmation: "Waiting for confirmation",
+  missing_environment: "Environmental measurements are unavailable",
+  missing_movement: "Motion measurements are unavailable",
+  clock_reversed: "Observation time moved backwards",
+  policy_changed: "The monitoring policy changed",
+  evaluator_started: "Monitoring restarted",
   configuration_changed: "Configuration changed since entry",
   condition_cleared: "The condition cleared",
   evidence_lost: "Eligible evidence was lost",
@@ -257,7 +276,8 @@ const messages: Record<string, string> = {
   baseline_changed: "Baseline changed",
   calibration_changed: "Calibration changed",
 };
-export function explain(code: string): string {
+export function explain(code?: string): string {
+  if (!code) return "Reason unavailable";
   const [key, ...args] = code.split(":");
   const k = key.replace(/^missing_/, "");
   const text = Object.hasOwnProperty.call(messages, key)
@@ -274,41 +294,145 @@ export function explain(code: string): string {
 }
 export function level(state: string, retained = false) {
   const value = levels.includes(state) ? state : "UNASSESSED";
-  return `<strong class="level ${value}">${esc(state || "UNASSESSED")}${retained && value !== "UNASSESSED" ? " · Retained" : ""}</strong>`;
+  return `<strong class="level ${value}">${esc(stateName(state) || "State unavailable")}${retained && value !== "UNASSESSED" ? " · Retained" : ""}</strong>`;
 }
 export function score(r?: Assessment, detail = false) {
+  const label = "Slope Anomaly Index";
   if (!r || r.status === "unavailable" || !r.available_weight)
-    return "SAI unavailable";
-  const coverage = `${pct(r.available_weight)} evidence coverage`;
+    return label + " unavailable";
   if (r.status === "complete" && r.sai != null)
-    return `SAI <b>${r.sai.toFixed(1)} / 100</b><small>${coverage}</small>`;
-  return `Observed contribution <b>${r.observed_contribution.toFixed(1)} points</b><small>${coverage}${detail ? " · Range " + r.lower_bound.toFixed(1) + "–" + r.upper_bound.toFixed(1) : ""}</small>`;
+    return `${label} <b>${r.sai.toFixed(1)} / 100</b><small>All scoring inputs available</small>`;
+  return `Partial score <b>${r.observed_contribution.toFixed(1)} points</b><small>${pct(r.available_weight)} of scoring inputs available by weight${detail ? " · Range " + r.lower_bound.toFixed(1) + "–" + r.upper_bound.toFixed(1) : ""}</small>`;
 }
-export const counts = (s?: View["summary"]) =>
-  s
-    ? `${s.reporting} of ${s.eligible} eligible nodes reporting · ${s.maintenance} in maintenance`
-    : "Reporting counts unavailable";
-export function mainReason(v: View, siteReason: string) {
-  if (v.quality === "paused") return "Monitoring is paused for maintenance.";
-  if (v.quality === "unavailable" && !v.supported)
-    return siteReason || "No current eligible observations.";
-  if (v.assessment.disagreements?.length) return explain("sensor_disagreement");
-  if (siteReason) return siteReason;
-  const reason = v.assessment.reasons?.find(
-    (s) => !s.endsWith("provisional_calibration"),
+export function counts(s?: View["summary"]) {
+  if (!s) return "Reporting counts unavailable";
+  return (
+    [
+      s.eligible
+        ? `${s.reporting} of ${s.eligible} ${s.eligible === 1 ? "node" : "nodes"} reporting`
+        : "",
+      s.maintenance ? s.maintenance + " in maintenance" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "No eligible nodes"
   );
-  if (reason) return explain(reason);
-  if (!v.supported && v.state !== "UNASSESSED")
-    return explain("state_retained");
+}
+
+const scoreCheck = (code: string) => /^(watch|warning|critical):/.test(code);
+const releaseLimits = (p: Profile, state: string) =>
+  state === "CRITICAL" ? p.critical : state === "WARNING" ? p.warning : p.watch;
+
+export function observationStatus(m: Metric, minimum?: number) {
+  const coverage =
+    m.coverage == null ? "" : pct(m.coverage) + " observation coverage";
+  if (m.quality === "insufficient_coverage") {
+    return [
+      coverage || explain(m.quality),
+      minimum == null ? "" : pct(minimum) + " required",
+      m.short_receipt_span ? "Readings arrived too close together" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return [
+    m.available && m.quality === "good" ? "" : explain(m.quality),
+    coverage,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// Only present failures supplied by this evaluation. A complete score
+// can omit a second mount which is mandatory for initial NORMAL.
+function blockText(code: string, v: View, p: Profile) {
+  const [key, arg] = code.split(":");
+  const limits = releaseLimits(p, v.state);
+  const m = v.movement?.find((x) => x.node === arg);
+  if (key === "displacement_persists" && m)
+    return `${arg} inclination is ${fixed(m.inclination_deg)}°. ${v.state === "UNASSESSED" ? "Initial NORMAL" : "Clearance"} requires less than ${limits.release_deg}°.`;
+  if (key === "rate_not_clear" && m)
+    return m.rate_deg_min == null
+      ? `Waiting for the inclination trend on ${arg}.`
+      : `${arg} inclination trend is ${fixed(m.rate_deg_min)}°/min. It must be below ${p.release_deg_min}°/min.`;
+  if (key === "release_score_not_met")
+    return `The clearance score ceiling is ${v.clearance_score_ceiling.toFixed(1)} points. It must be below ${limits.release_score}.`;
+  if (key === "movement_incomplete" && arg) {
+    const [id, channel] = arg.split("/");
+    const f = v.assessment.nodes?.find((n) => n.node === id)?.features[channel];
+    if (f?.quality === "baseline_required")
+      return `Waiting for an inclination baseline on ${id}.`;
+    const cause = f?.available
+      ? explain("ineligible_clock")
+      : f
+        ? observationStatus(f, v.minimum_observation_coverage)
+        : explain("movement_incomplete");
+    return `${id} · ${names[channel] ?? "Motion"} · ${cause}`;
+  }
+  if (
+    !Object.hasOwnProperty.call(messages, key) &&
+    !/^missing_[TDSRV]$/.test(key)
+  )
+    return "Unrecognized assessment check. See diagnostic codes.";
+  return explain(code);
+}
+function clearance(v: View, p: Profile) {
+  const blocks = [
+    ...new Set([...(v.clearance_blocks ?? []), ...(v.blocked ?? [])]),
+  ].filter((x) => x && !scoreCheck(x));
+  const preferred = [
+    "maintenance_active",
+    "original_source_missing",
+    "baseline_changed",
+    "calibration_changed",
+    "displacement_persists",
+    "sensor_disagreement",
+    "movement_incomplete",
+    "missing_",
+    "rate_not_clear",
+  ];
+  const first = preferred
+    .map((key) => blocks.find((x) => x.startsWith(key)))
+    .find(Boolean);
+  if (first) blocks.unshift(...blocks.splice(blocks.indexOf(first), 1));
+  return [...new Set(blocks.map((x) => blockText(x, v, p)))];
+}
+
+export function mainReason(v: View, p: Profile) {
+  if (v.quality === "paused") return "Monitoring is paused for maintenance.";
+  const c = candidates(v)[0];
+  if (c?.rule === "initial_normal") return "Collecting stable observations.";
+  const first = clearance(v, p)[0];
+  const unconfirmed = v.state === "UNASSESSED";
+  if (unconfirmed && !c)
+    return (
+      first || "No confirmation reason reported. Check assessment details."
+    );
+  const reason = v.assessment.reasons?.find(
+    (s) =>
+      s && !s.endsWith("provisional_calibration") && !s.startsWith("site:"),
+  );
+  if (v.quality === "unavailable")
+    return (
+      first || (reason && explain(reason)) || "No recent eligible measurements."
+    );
   if (v.active_overrides?.length) {
     const [rule, node] = v.active_overrides[0].split(":");
     const m = v.movement?.find((x) => x.node === node);
     if (m && rule.startsWith("inclination_"))
-      return `${node} · ${m.inclination_deg.toFixed(2)}° meets the ${rule.slice(12)} movement threshold.`;
+      return `${node} · ${fixed(m.inclination_deg)}° meets the ${rule.slice(12)} movement threshold.`;
     return "Movement override · " + words(rule) + " · " + node;
   }
-  if (v.state === "UNASSESSED") return explain("awaiting_confirmation");
-  return v.supported ? "Current evidence supports this state." : "";
+  if (c?.rule === "recovery_confirmed")
+    return "Collecting observations for recovery.";
+  if (c?.rule.startsWith("score_"))
+    return "The score meets the " + c.target.toLowerCase() + " threshold.";
+  if (v.assessment.disagreements?.length) return explain("sensor_disagreement");
+  if (v.quality === "insufficient" && first) return first;
+  if (reason) return explain(reason);
+  if (!v.supported) return first || explain("state_retained");
+  return v.state === "NORMAL"
+    ? "Current observations support this state."
+    : "Current observations meet the warning criteria.";
 }
 export function candidates(v: View) {
   return [...(v.candidates ?? [])].sort(
@@ -319,12 +443,14 @@ export function candidateLabel(c: Candidate) {
   return c.rule === "recovery_confirmed"
     ? "Recovery to " + c.target
     : c.rule === "initial_normal"
-      ? "Initial assessment for " + c.target
+      ? "Initial " + c.target
       : c.target + " candidate";
 }
 const seconds = (ms: number) => Number((ms / 1000).toFixed(1));
 export const progress = (c: Candidate) =>
-  `${seconds(c.eligible_ms)} / ${seconds(c.required_ms)} s`;
+  c.rule === "initial_normal"
+    ? `${Math.floor(c.eligible_ms / 100) / 10} of ${seconds(c.required_ms)} seconds`
+    : `${Math.floor(c.eligible_ms / 100) / 10} / ${seconds(c.required_ms)} s`;
 function candidateFacts(
   c: Candidate,
   p: Profile | undefined,
@@ -353,58 +479,72 @@ function candidateFacts(
   if (c.rule.startsWith("score_"))
     return `Score rule · ${r.observed_contribution.toFixed(1)} points · threshold ${limits.score} · ${source}`;
   if (c.rule === "progressive_critical")
-    return `Movement override · progressive movement · ${m?.rate_deg_min?.toFixed(2) ?? "—"}°/min · threshold ${p.critical_deg_min}°/min · ${source}`;
+    return `Movement override · progressive movement · ${m?.rate_deg_min == null ? "—" : fixed(m.rate_deg_min)}°/min · threshold ${p.critical_deg_min}°/min · ${source}`;
   if (c.rule.startsWith("inclination_"))
     return `Movement override · ${m?.inclination_deg.toFixed(2) ?? "—"}° · threshold ${limits.inclination_deg}° · ${source}`;
   return words(c.rule) + " · " + source;
 }
 function candidateView(c: Candidate, p: Profile, v: View) {
-  return `<div class="candidate"><div><b>${esc(candidateLabel(c))}</b><span>${progress(c)} eligible</span></div>
+  return `<div class="candidate"><div><b>${esc(candidateLabel(c))}</b><span>${progress(c)} ${c.rule === "initial_normal" ? "confirmed" : "eligible"}</span></div>
  <progress aria-label="${esc(candidateLabel(c))} eligible seconds" value="${c.eligible_ms}" max="${c.required_ms}"></progress>
- <small>${esc(candidateFacts(c, p, v.state, v.movement, v.assessment))}</small></div>`;
+ ${c.rule === "initial_normal" ? "" : `<small>${esc(candidateFacts(c, p, v.state, v.movement, v.assessment))}</small>`}</div>`;
 }
-export function decision(
-  v: View,
-  p: Profile,
-  clock: Clock,
-  reason: string,
-  stale: string,
-) {
+const qualityLabels: Record<string, string> = {
+  good: "Current observations",
+  degraded: "Limited or provisional observations",
+  insufficient: "Insufficient observations",
+  unavailable: "No eligible observations",
+  paused: "Monitoring paused",
+};
+export const qualityLabel = (key: string) =>
+  Object.hasOwnProperty.call(qualityLabels, key)
+    ? qualityLabels[key]
+    : "Observation quality unavailable";
+
+export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
+  const p = w.profile;
   const cs = stale ? [] : candidates(v),
     primary = cs[0];
-  const recovery = levels.indexOf(v.state) >= 2;
-  const blocks = [
-    ...new Set([
-      ...(v.clearance_blocks ?? []),
-      ...(v.blocked ?? []).filter((x) => !/^(watch|warning|critical):/.test(x)),
-    ]),
-  ];
-  const first =
-    blocks.find((x) =>
-      /^(displacement_persists|original_source_missing|higher_candidate_active|rate_not_clear)/.test(
-        x,
-      ),
-    ) ?? blocks[0];
-  const reset = v.resets?.[0];
-  const standby = reset
-    ? `Interrupted · ${words(reset.rule)} · ${explain(reset.reason)}`
-    : recovery && first
-      ? `Recovery blocked · ${explain(first)}`
-      : "No active transition candidate.";
-  const dt = (t?: number) => (t ? esc(clock.stamp(t)) : "None recorded");
-  const show = (list: string[]) =>
-    [...new Set(list)].map((x) => `<li>${esc(explain(x))}</li>`).join("");
-  const report = stale ? "Unavailable" : esc(v.quality);
+  const initial = v.state === "UNASSESSED";
+  const blocks = clearance(v, p);
+  const checks = (v.blocked ?? []).filter(scoreCheck);
+  const recovery = levels.indexOf(v.state) >= 2 && !primary && blocks.length;
+  const reason = stale || mainReason(v, p);
+  const reset = v.last_interruption;
+  const list = (items: string[]) =>
+    items.length
+      ? "<ul>" + items.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>"
+      : "";
+  const stamp = (t: number) => esc(clock.stamp(t));
+  const observation = (t: number) => {
+    const age = w.now - t;
+    if (stale || age < 0 || age >= 60000) return stamp(t);
+    return `<span title="${stamp(t)}">${age < 2000 ? "Just now" : duration(age / 1000) + " ago"}</span>`;
+  };
+  const retained = !initial && (!!stale || !v.supported);
+  const limits = releaseLimits(p, v.state);
+  const diagnostic = {
+    mode: v.mode,
+    state: v.state,
+    quality: v.quality,
+    assessment_quality: v.assessment_quality,
+    policy: v.policy_digest,
+    entry: v.entry_policy_digest,
+    reasons: v.reasons,
+    clearance_blocks: v.clearance_blocks,
+    blocked: v.blocked,
+    resets: v.resets,
+    last_interruption: reset,
+    candidates: cs,
+  };
   return `<div class="decisionGrid"><div>
- <small>Experimental warning · ${esc(modeLabel(v.mode))}</small>
- <h2>${level(v.state, !!stale || !v.supported)}</h2>
- <strong>Evidence quality · ${report}</strong>
- <p>${esc(stale || reason)}</p>
- <small>${esc(counts(v.summary))}${stale ? " · Last snapshot" : ""}</small>
+ <h2>${level(v.state, retained)}</h2>
+ <p>${recovery && !stale && reason === blocks[0] ? "Recovery blocked · " : ""}${esc(reason)}</p>
+ <small>${esc(counts(v.summary))}${stale ? " · Last snapshot" : initial ? "" : " · " + qualityLabel(v.quality)}</small>
  </div><div>
- <div class="scoreLine">${stale ? "Current SAI unavailable" : score(v.assessment, true)}</div>
- ${!stale && v.assessment.status === "partial" ? '<details data-key="bounds"><summary>How to read the range</summary>The limits add the missing points possible for the selected evidence. They describe this selection only. They do not estimate probability, confidence or future readings.</details>' : ""}
- <div class="nextStep">${primary ? candidateView(primary, p, v) : `<b>${stale ? "Progress unavailable" : esc(standby)}</b>`}</div>
+ <div class="scoreLine">${stale ? "Current Slope Anomaly Index unavailable" : score(v.assessment, true)}</div>
+ ${!stale && v.assessment.status === "partial" ? '<details data-key="bounds"><summary>How to read the range</summary>The upper limit adds the maximum missing points for this selection. The range does not measure confidence or predict future readings.</details>' : ""}
+ ${primary ? `<div class="nextStep">${candidateView(primary, p, v)}</div>` : ""}
  ${
    cs.length > 1
      ? `<details data-key="alternatives"><summary>Other candidates (${cs.length - 1})</summary>${cs
@@ -414,33 +554,61 @@ export function decision(
      : ""
  }
  </div></div>
- <div class="decisionTimes"><div><small>Entered${v.entered_at ? " · " + duration(v.time_in_state_ms / 1000) + " in state" : ""}</small>${dt(v.entered_at)}</div>
- <div><small>Last eligible observation${!stale && v.last_evidence_at && v.assessment.at >= v.last_evidence_at ? " · " + duration((v.assessment.at - v.last_evidence_at) / 1000) + " ago at evaluation" : ""}</small>${dt(v.last_evidence_at)}</div>
- <div><small>Entry decision</small>${v.last_rule ? esc(explain(v.last_rule)) : "No confirmed transition"}${v.last_transition_id ? ` · <button type="button" class="entry" aria-label="Inspect transition ${v.last_transition_id}">#${v.last_transition_id}</button>` : ""}${v.configuration_changed ? " · Earlier configuration" : ""}</div></div>
- <small>Experimental assessment for controlled monitoring. No external alerts are issued.</small>
+ ${
+   initial
+     ? ""
+     : `<div class="decisionTimes">
+ ${v.entered_at ? `<div><small>Entered${stale ? "" : " · " + duration(v.time_in_state_ms / 1000) + " in state"}</small>${stamp(v.entered_at)}</div>` : ""}
+ ${
+   retained
+     ? `<div><small>Last supporting observation</small>${v.last_support_at ? stamp(v.last_support_at) : "Time unavailable"}</div>`
+     : v.last_evidence_at
+       ? `<div><small>Last eligible observation</small>${observation(v.last_evidence_at)}</div>`
+       : ""
+ }
+ ${v.last_rule ? `<div><small>Reason for current state</small>${esc(explain(v.last_rule))}${v.last_transition_id ? ` · <button type="button" class="entry" aria-label="Inspect transition ${v.last_transition_id}">#${v.last_transition_id}</button>` : ""}${v.configuration_changed ? " · Earlier configuration" : ""}</div>` : ""}
+ </div>`
+ }
+ <small class="monitoring">${notice}</small>
+ <details data-key="checks"><summary>Assessment details</summary>
+ <p>${esc(modeLabel(v.mode))} · ${esc(p.id)} v${p.version}${w.evaluated_at ? " · Last successful evaluation " + stamp(w.evaluated_at) : ""}</p>
  ${
    stale
-     ? ""
-     : `<details data-key="checks"><summary>Decision checks and interruptions</summary>
- <p>Clearance ceiling ${v.clearance_score_ceiling.toFixed(1)} points · ${pct(v.clearance_coverage)} coverage · ${pct(p.minimum_clear_fraction)} required</p>
- ${recovery && first ? "<b>Recovery blocked</b>" : ""}<ul>${show(blocks)}</ul>
- ${v.active_overrides?.length ? `<b>Active movement overrides</b><ul>${v.active_overrides.map((x) => "<li>" + esc(words(x).replace(":", " · ")) + "</li>").join("")}</ul>` : ""}
- ${v.blocked?.some((x) => /^(watch|warning|critical):/.test(x)) ? "<b>Score checks</b>" : ""}
- <ul>${show((v.blocked ?? []).filter((x) => /^(watch|warning|critical):/.test(x)))}</ul>
- ${v.resets?.map((x) => `<div>${esc(words(x.rule))} interrupted · ${esc(explain(x.reason))} ${esc(x.node ?? "")}</div>`).join("")}
- <details data-key="codes"><summary>Diagnostic codes</summary><pre>${esc(JSON.stringify({ policy: v.policy_digest, entry: v.entry_policy_digest, reasons: v.reasons, blocked: v.blocked, resets: v.resets, candidates: cs }, null, 2))}</pre></details></details>`
- }`;
+     ? "<p>Progress unavailable. Values describe the last snapshot.</p>"
+     : `<p>${qualityLabel(v.quality)}${v.last_evidence_at ? " · Last eligible observation " + stamp(v.last_evidence_at) : ""}</p>
+ <p>${initial ? "Initial NORMAL requires " + p.initial_normal_s + " eligible seconds" : "Clearance requirements"} · score ceiling below ${limits.release_score} · inclination below ${limits.release_deg}° · trend below ${p.release_deg_min}°/min</p>
+ <p>Scoring inputs by weight ${pct(v.assessment.available_weight)} · Eligible weight for clearance ${pct(v.clearance_coverage)} (${pct(p.minimum_clear_fraction)} required) · Clearance score ceiling ${v.clearance_score_ceiling.toFixed(1)} points</p>
+ ${v.blocked?.some((x) => x?.startsWith("movement_incomplete:")) ? "<p>One node can supply the score. Clearance requires inclination, trend and vibration readings from every expected stationary motion node.</p>" : ""}
+ ${blocks.length ? "<b>" + (initial ? "Initial NORMAL blocked" : recovery ? "Recovery blocked" : "Clearance checks") + "</b>" + list(blocks) : ""}
+ ${v.active_overrides?.length ? "<b>Active movement overrides</b>" + list(v.active_overrides.map((x) => words(x).replace(":", " · "))) : ""}
+ ${checks.length ? "<b>Score checks</b>" + list(checks.map(explain)) : ""}
+ ${
+   reset
+     ? `<p>Last interruption · ${stamp(reset.at)} · ${esc(words(reset.rule))} · ${esc(explain(reset.reason))} ${esc(reset.node ?? "")}</p>${list((reset.blocked ?? []).map(explain))}`
+     : list(
+         (v.resets ?? []).map(
+           (x) =>
+             "Interrupted · " +
+             words(x.rule) +
+             " · " +
+             explain(x.reason) +
+             " " +
+             (x.node ?? ""),
+         ),
+       )
+ }`
+ }
+ <details data-key="codes"><summary>Diagnostic codes</summary><pre>${esc(JSON.stringify(diagnostic, null, 2))}</pre></details></details>`;
 }
 function measurement(m: Metric) {
-  if (m.value == null) return "—";
+  if (!m.available || m.value == null) return "—";
   const precision = m.unit.includes("percent") ? 1 : 2;
   return (
-    (m.unit.endsWith("/min") && m.value > 0 ? "+" : "") +
-    m.value.toFixed(precision) +
+    fixed(m.value, precision, m.unit.endsWith("/min")) +
     esc(units[m.unit] ?? m.unit)
   );
 }
-export function contributions(r: Assessment, clock: Clock) {
+export function contributions(r: Assessment, clock: Clock, minimum?: number) {
   const rows: string[][] = [],
     more: string[] = [];
   for (const key of ["T", "D", "S", "R", "V"]) {
@@ -453,16 +621,34 @@ export function contributions(r: Assessment, clock: Clock) {
       points?: number | null,
     ) => {
       const max = weight == null ? "" : Number((100 * weight).toFixed(2));
+      const status = observationStatus(m, minimum);
+      const exclusions =
+        m.quality === "no_eligible_source" && (key === "T" || key === "D")
+          ? (r.nodes ?? []).flatMap((n) => {
+              const part = n.features[key];
+              return !part || part.available || part.quality === "unsupported"
+                ? []
+                : [
+                    `<small>${esc(n.node)} · ${esc(observationStatus(part, minimum))}</small>`,
+                  ];
+            })
+          : [];
       rows.push([
         esc(title) +
-          (f.calibration?.provisional
-            ? "<small>Provisional calibration</small>"
+          (f.calibration?.provisional && title === names[key]
+            ? `<small>Provisional calibration${key === "S" && f.components ? " for level and trend" : ""}</small>`
             : ""),
         measurement(m) +
-          `<small>${esc(explain(m.quality))}${m.coverage == null ? "" : " · " + pct(m.coverage)}</small>`,
+          (exclusions.length
+            ? exclusions.join("")
+            : status
+              ? `<small>${esc(status)}</small>`
+              : ""),
         m.score?.toFixed(1) ?? "—",
         `${points == null ? "—" : points.toFixed(2)}${max !== "" ? " / " + max : ""}${points == null ? "" : `<meter aria-label="${esc(title)} contribution out of 100 points" min="0" max="100" value="${points}"></meter>`}`,
-        f.node ? esc(f.node) : "—",
+        f.node
+          ? `<a href="#node/${encodeURIComponent(f.node)}">${esc(f.node)}</a>`
+          : "—",
       ]);
       more.push(
         `<li>${esc(title)} · ${m.at ? esc(clock.stamp(m.at)) : "No observation"} · ${m.samples} samples${m.window_s ? " over " + m.window_s + " s" : ""}${m.eligible_ms != null ? " · " + seconds(m.eligible_ms) + " s eligible" : ""} · ${esc(m.quality)}</li>`,
@@ -497,8 +683,8 @@ export function contributions(r: Assessment, clock: Clock) {
       );
   }
   return `${table(["Evidence", "Measurement", "Score", "Points", "Source"], rows, "No observed features.")}
- <details data-key="measurements"><summary>Measurement windows and references</summary>${esc(r.profile)} v${r.version} · ${esc(r.status)}<ul>${more.join("")}</ul>
- <small>Point bars share a 100-point scale. Relative soil moisture uses calibration references. Surface wetness measures time on a wet plate.</small>
+ <details data-key="measurements"><summary>Measurement details</summary>${esc(r.profile)} v${r.version} · ${esc(r.status)} · ${esc(clock.stamp(r.at))}<ul>${more.join("")}</ul>
+ <small>Observation coverage measures the share of each time window covered by eligible readings. Wetting trend uses percentage points per minute (pp/min). Point bars share a 100-point scale. Surface wetness measures time on a wet plate.</small>
  <p>${(r.reasons ?? []).map((x) => esc(explain(x))).join(" · ")}</p></details>`;
 }
 export function transition(
@@ -512,7 +698,7 @@ export function transition(
   const sources = [
     ...new Set(Object.keys(c.evidence).map((k) => k.split("/")[0])),
   ];
-  return `<details data-key="event-${e.id}"><summary><span>${esc(clock.stamp(e.at))}</span><b>${esc(d.previous_state)} → ${level(d.state)}</b><span>${esc(explain(c.rule))}</span><span>${score(r)}</span><span>${esc(sources.join(", "))}</span></summary>
+  return `<details data-key="event-${e.id}"><summary><span>${esc(clock.stamp(e.at))}</span><b>${esc(stateName(d.previous_state))} → ${level(d.state)}</b><span>${esc(explain(c.rule))}</span><span>${score(r)}</span><span>${esc(sources.join(", "))}</span></summary>
  <p>Decision #${e.id} · ${esc(modeLabel(d.mode))} · ${esc(d.quality)} evidence · assessment ${esc(d.assessment_quality)}</p>
  <p>${esc(candidateFacts(c, profile, d.previous_state, d.movement, r))} · ${progress(c)} eligible</p>
  <p>Candidate began ${esc(clock.stamp(c.started_at))}</p>
@@ -522,7 +708,7 @@ export function transition(
        `<li>${esc(key)} · captured ${esc(clock.stamp(x.at))} · received ${esc(clock.stamp(x.seen))} · ${seconds(x.eligible_ms)} s eligible</li>`,
    )
    .join("")}</ul>
- ${(d.movement ?? []).map((m) => `<p>${esc(m.node)} · ${m.inclination_deg.toFixed(2)}° · ${m.rate_deg_min == null ? "Trend unavailable" : m.rate_deg_min.toFixed(2) + "°/min"} · baseline revision ${m.baseline_revision}</p>`).join("")}
+ ${(d.movement ?? []).map((m) => `<p>${esc(m.node)} · ${fixed(m.inclination_deg)}° · ${m.rate_deg_min == null ? "Trend unavailable" : fixed(m.rate_deg_min) + "°/min"} · baseline revision ${m.baseline_revision}</p>`).join("")}
  <p>${esc(d.profile)} v${d.version} · ${esc(d.scoring_profile)} v${d.scoring_version} · ${esc(c.rule)}<br><small>Policy ${esc(e.policy_digest)}</small></p>
  ${contributions(r, clock)}</details>`;
 }

@@ -40,6 +40,14 @@ type invalidation struct {
 	Reason string `json:"reason"`
 }
 
+// Keep the most recent interruption visible across polls, never across
+// transitions or restarts. A transient clearance failure can last one tick.
+type interruption struct {
+	invalidation
+	At     int64    `json:"at"`
+	Blocks []string `json:"blocked,omitempty"`
+}
+
 func discontinuity(last channelProof, c evidenceClock) string {
 	switch {
 	case c.Revision != last.Revision:
@@ -97,6 +105,7 @@ type confirmedWarning struct {
 	Transition        int64          `json:"last_transition_id,omitempty"`
 	Trigger           string         `json:"last_rule,omitempty"`
 	LastEvidence      int64          `json:"last_evidence_at,omitempty"`
+	LastSupport       int64          `json:"last_support_at,omitempty"`
 	Quality           string         `json:"quality"`
 	AssessmentQuality string         `json:"assessment_quality"`
 	Policy            string         `json:"policy_digest"`
@@ -106,15 +115,16 @@ type confirmedWarning struct {
 
 type warningDecision struct {
 	confirmedWarning
-	At            int64          `json:"at"`
-	Supported     bool           `json:"supported"`
-	ChangedPolicy bool           `json:"configuration_changed"`
-	Candidates    []candidate    `json:"candidates"`
-	Resets        []invalidation `json:"resets"`
-	Overrides     []string       `json:"active_overrides"`
-	Reasons       []string       `json:"reasons"`
-	Blocked       []string       `json:"blocked"`
-	Confirmed     *candidate     `json:"confirmed,omitempty"`
+	At               int64          `json:"at"`
+	Supported        bool           `json:"supported"`
+	ChangedPolicy    bool           `json:"configuration_changed"`
+	Candidates       []candidate    `json:"candidates"`
+	Resets           []invalidation `json:"resets"`
+	LastInterruption *interruption  `json:"last_interruption,omitempty"`
+	Overrides        []string       `json:"active_overrides"`
+	Reasons          []string       `json:"reasons"`
+	Blocked          []string       `json:"blocked"`
+	Confirmed        *candidate     `json:"confirmed,omitempty"`
 }
 
 func (p warningProfile) release(b warningFrame, old confirmedWarning, v warningLevel) ([]string, []string) {
@@ -224,6 +234,14 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 	// the paired T/D winner. Ties prefer the physical rule, then node ID.
 	tiers := []warningLevel{{}, {}, p.Watch, p.Warning, p.Critical}
 	activeLevel := unassessed
+	// LastEvidence can advance on unrelated channels during a retained
+	// warning. Track only clocks used by a matching activation predicate.
+	var support int64
+	recordSupport := func(keys []string) {
+		for _, k := range keys {
+			support = max(support, b.Clocks[k].At)
+		}
+	}
 	for target := critical; target >= watch; target-- {
 		v := tiers[target]
 		suffix := strings.ToLower(levels[target])
@@ -231,6 +249,9 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 			override := func(rule string, seconds int64, keys ...string) {
 				next.Overrides = append(next.Overrides, rule+":"+m.Node)
 				activeLevel = max(activeLevel, target)
+				if target >= current {
+					recordSupport(keys)
+				}
 				if target > current {
 					propose(target, rule, m.Node, seconds, keys)
 				}
@@ -245,6 +266,9 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 		keys, why := p.scoreCondition(b, target, v.Score)
 		if why == "" {
 			activeLevel = max(activeLevel, target)
+			if target >= current {
+				recordSupport(keys)
+			}
 			if target > current {
 				propose(target, "score_"+suffix, "", v.Hold, keys)
 			}
@@ -280,10 +304,24 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 		next.Resets = append(next.Resets, invalidation{c.Rule, c.Node, why})
 	}
 	if best < 0 {
+		next.LastInterruption = old.LastInterruption
+		if len(next.Resets) > 0 {
+			x := &interruption{invalidation: next.Resets[0], At: t}
+			if (x.Rule == "initial_normal" || x.Rule == "recovery_confirmed") && (x.Reason == "condition_cleared" || x.Reason == "evidence_lost") {
+				x.Blocks = blocks
+			}
+			next.LastInterruption = x
+		}
 		if current == unassessed {
 			next.Reasons = append(next.Reasons, "awaiting_confirmation")
 		}
 		next.Supported = current == normal && len(blocks) == 0 || current >= watch && activeLevel >= current
+		if next.Supported {
+			if current == normal {
+				recordSupport(keys)
+			}
+			next.LastSupport = max(next.LastSupport, support)
+		}
 		if current > unassessed && !next.Supported {
 			next.Reasons = append(next.Reasons, "state_retained")
 		}
@@ -291,6 +329,11 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 	}
 
 	next.Confirmed = &winner
+	// A new state starts with the actual winning proof, even on recovery.
+	next.LastSupport = 0
+	for _, proof := range winner.Evidence {
+		next.LastSupport = max(next.LastSupport, proof.At)
+	}
 	next.State, next.Entered, next.Trigger, next.EntryPolicy = winner.Target, t, winner.Rule, digest
 	next.ChangedPolicy = false
 	next.Supported = activeLevel >= best || best == normal

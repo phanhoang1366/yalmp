@@ -40,7 +40,8 @@ func (p saiProfile) window(key string, points []saiPoint, t, seconds, step int64
 		return m, nil
 	}
 	// A burst with well-spaced source stamps cannot fill a live interval.
-	if fraction < p.Minimum || float64(points[len(points)-1].seen-points[0].seen+step) < float64(seconds*1000)*p.Minimum {
+	m.ShortReceiptSpan = float64(points[len(points)-1].seen-points[0].seen+step) < float64(seconds*1000)*p.Minimum
+	if fraction < p.Minimum || m.ShortReceiptSpan {
 		return m, nil
 	}
 	return m, points

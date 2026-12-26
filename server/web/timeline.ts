@@ -5,6 +5,8 @@ import {
   levels,
   pct,
   explain,
+  qualityLabel,
+  stateName,
   type Transition,
   type Profile,
 } from "./decision";
@@ -226,7 +228,9 @@ export class Timeline {
           value: sai ?? (coverage > 0 ? observed : null),
           kind: sai != null ? "SAI" : "Observed",
           coverage,
-          quality: quality + " · " + assessment,
+          quality:
+            qualityLabel(quality) +
+            (assessment === "available" ? "" : " · Assessment " + assessment),
           policy: data.policies[policy],
         });
       }
@@ -245,7 +249,7 @@ export class Timeline {
       el("plotMessage").textContent = this.truncated
         ? "Transition limit reached. Select a shorter range."
         : !this.points.length
-          ? "No recorded live assessments in this range."
+          ? "No assessment samples in this range. Node readings may still be available."
           : !this.points.some((p) => p.value != null)
             ? "No eligible scores recorded in this range."
             : "";
@@ -327,7 +331,7 @@ export class Timeline {
         );
     plot.innerHTML = `<svg viewBox="0 0 ${width} 234" aria-hidden="true">${svg.join("")}<line class="cursor" visibility="hidden" y1="12" y2="208"/></svg>`;
     el("traceLegend").innerHTML =
-      `<b class="ok">━ SAI</b> · <b class="partialKey">┄ Observed points</b> · ${esc(this.clock.zone)}<small>Recorded live · ${this.interval / 1000} s samples · ${seen.size ? "Confirmed states " + [...seen].map((s) => `<b class="${stateClass(s)}">${esc(s)}</b>`).join(" · ") + " · Dots mark transitions" : "No recorded state in this range"}</small>`;
+      `<b class="ok">━ Slope Anomaly Index (SAI)</b> · <b class="partialKey">┄ Partial score</b> · ${esc(this.clock.zone)}<small>Sampled every ${this.interval / 1000} s · ${seen.size ? "Confirmed states " + [...seen].map((s) => `<b class="${stateClass(s)}">${esc(s)}</b>`).join(" · ") + " · Dots mark transitions" : "No confirmed state in this range"}</small>`;
     const times = [
       ...new Set([...this.points.map((p) => p.at), ...events.map((m) => m.at)]),
     ].sort((a, b) => a - b);
@@ -343,7 +347,7 @@ export class Timeline {
           : state?.state;
       const value =
         p?.value != null
-          ? `${p.kind} ${p.value.toFixed(1)}${p.kind === "Observed" ? " points" : ""} · ${pct(p.coverage)} coverage · ${p.quality}`
+          ? `${p.kind === "Observed" ? "Partial score" : "SAI"} ${p.value.toFixed(1)}${p.kind === "Observed" ? " points" : ""} · ${pct(p.coverage)} of scoring inputs by weight · ${p.quality}`
           : p
             ? "Score unavailable"
             : event
@@ -352,8 +356,8 @@ export class Timeline {
       inspect.textContent = [
         this.clock.stamp(t),
         event
-          ? `#${event.id} · ${event.previous_state} → ${event.state} · ${explain(event.rule)}`
-          : (active ?? "State unknown"),
+          ? `#${event.id} · ${stateName(event.previous_state)} → ${event.state} · ${explain(event.rule)}`
+          : (active ?? "No confirmed state recorded"),
         value,
       ]
         .filter(Boolean)

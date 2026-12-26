@@ -3,8 +3,45 @@ package main
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestMonitoredMotionFlushesDrainedBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &app{queue: make(chan delivery, 8)}
+		a.inventory.Sites = []site{{Nodes: []member{{ID: "mount", Role: "stationary"}}}}
+		done := make(chan struct{})
+		var order string
+		send := func(kind, id string) {
+			a.queue <- delivery{sample: sample{kind: kind, node: id}, ack: func() { order += id }}
+		}
+		send("ENV", "soil")
+		send("MOT", "mount")
+		send("HEALTH", "health")
+		go a.write(context.Background(), done, func(batch []sample) (counts, error) {
+			order += "commit/"
+			return counts{stored: int64(len(batch))}, nil
+		})
+		defer func() { a.stopIngestion(); <-done }()
+		// No timer has fired. Even the non-motion tail must be committed
+		// and acknowledged in order, with the earlier motion observation.
+		synctest.Wait()
+		if order != "commit/soilmounthealth" || a.stored.Load() != 3 {
+			t.Fatal(order)
+		}
+		send("MOT", "other")
+		synctest.Wait()
+		if a.stored.Load() != 3 {
+			t.Fatal("unmonitored motion bypassed ordinary batching")
+		}
+		time.Sleep(250 * time.Millisecond)
+		synctest.Wait()
+		if order != "commit/soilmounthealthcommit/other" {
+			t.Fatal(order)
+		}
+	})
+}
 
 // Abort after reserving an identity, so a partial rollback would turn the
 // retry into a false duplicate.

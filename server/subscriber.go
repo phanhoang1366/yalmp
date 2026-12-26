@@ -104,6 +104,7 @@ func (a *app) write(ctx context.Context, done chan struct{}, save func([]sample)
 	const limit = 64
 	batch := make([]sample, 0, limit)
 	acks := make([]func(), 0, limit)
+	motionPending := false
 	commit := func() bool {
 		if len(batch) > 0 && !a.commitDeliveries(ctx, batch, save) {
 			return false
@@ -116,6 +117,7 @@ func (a *app) write(ctx context.Context, done chan struct{}, save func([]sample)
 		clear(acks)
 		batch = batch[:0]
 		acks = acks[:0]
+		motionPending = false
 		return true
 	}
 	for {
@@ -127,11 +129,18 @@ func (a *app) write(ctx context.Context, done chan struct{}, save func([]sample)
 			}
 			if d.kind != "" {
 				batch = append(batch, d.sample)
+				if d.kind == "MOT" && !motionPending {
+					_, n := a.inventory.find(d.node)
+					motionPending = n.Role == "stationary"
+				}
 			}
 			if d.ack != nil {
 				acks = append(acks, d.ack)
 			}
-			if len(batch) == 0 || len(batch) == limit || len(acks) == limit {
+			// The 250 ms flush and the 1 Hz evaluator can tick together.
+			// Publish a drained burst containing monitored motion promptly
+			// so a received sample needn't wait out another evaluation.
+			if len(batch) == 0 || len(batch) == limit || len(acks) == limit || (motionPending && len(a.queue) == 0) {
 				if !commit() {
 					return
 				}

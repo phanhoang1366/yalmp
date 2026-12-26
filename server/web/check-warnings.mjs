@@ -3,7 +3,13 @@ import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { scenario, trace, partial } from "./warning-fixtures.mjs";
+import {
+  scenario,
+  trace,
+  partial,
+  awaiting,
+  offlinePhone,
+} from "./warning-fixtures.mjs";
 
 // Serve only built assets and synthetic responses. No external connections.
 const origin = "https://slopewatch.example.test";
@@ -29,7 +35,7 @@ try {
         block,
         release;
       const system = {
-        now: warnings.now,
+        now: warnings.now - 3000,
         sites_configured: true,
         uptime_s: 12,
         mqtt: true,
@@ -75,13 +81,29 @@ try {
             break;
           case "warnings/history":
             json =
-              q.get("site") === "east" && !q.has("before")
+              q.get("site") === "east" &&
+              warnings.sites.east === east &&
+              !q.has("before")
                 ? history
                 : { site: q.get("site"), events: [], policies: {} };
             break;
           case "warnings/timeline":
             if (block && q.get("site") === "east") await block;
             json = trace(q);
+            if (warnings.sites.east !== east) {
+              json.transitions = [];
+              json.samples = json.samples
+                .slice(-72)
+                .map(([at], i) => [
+                  at,
+                  i < 48 ? null : 4.57,
+                  4.57,
+                  i < 48 ? 0.7 : 1,
+                  "insufficient",
+                  "available",
+                  1,
+                ]);
+            }
             break;
         }
         return route.fulfill({ json });
@@ -124,7 +146,140 @@ try {
           fullPage: true,
         });
       };
+      const init = awaiting(east);
+      warnings.sites.east = init;
+      sites.sites[0].nodes[1].id = "iphone6s-01";
+      sites.assessments["iphone6s-01"] = sites.assessments["duo-s-01"];
       await page.goto(origin + "/#site/east");
+      await wait("#decision", "4.6 / 100");
+      await wait("#traceLegend", "No confirmed state");
+      await wait("#transitions", "No confirmed transitions");
+      await wait("#sync", "System check");
+      assert.match(await text("#sync"), /03:12:07/);
+      assert.match(await text("#contributions"), /Evaluated 15:12:10/);
+      const initial = await text("#decision");
+      assert.match(initial, /Awaiting assessment/);
+      assert.match(initial, /iphone6s-01 inclination is 0.60°.*less than 0.5°/);
+      assert.match(initial, /All scoring inputs available/);
+      assert.doesNotMatch(
+        initial,
+        /Entered|Reason for current state|Shadow mode|UNASSESSED|No active|Waiting for confirmation|0 in maintenance|insufficient/i,
+      );
+      assert.equal(
+        await page
+          .locator("#decision .nextStep,#decision .decisionTimes")
+          .count(),
+        0,
+      );
+      assert.match(await text("#contributions"), /85.1% observation coverage/);
+      assert.match(await text("#contributions"), /0.00 pp\/min/);
+      assert.doesNotMatch(await text("#contributions"), /-0.00|laboratory-v1/);
+      assert.equal(
+        await page
+          .locator("#contributions a[href='#node/iphone6s-01']")
+          .count(),
+        2,
+      );
+      await check("awaiting");
+      await page.locator("#decision [data-key=checks]>summary").click();
+      assert.match(
+        await text("#decision"),
+        /duo-s-01.*78.1% observation coverage/,
+      );
+      assert.match(await text("#decision"), /Shadow mode/);
+      await page.locator("#decision [data-key=checks]>summary").click();
+      await page.locator("#contributions summary").click();
+      assert.match(
+        await text("#contributions"),
+        /percentage points per minute/,
+      );
+      await page.locator("#contributions summary").click();
+      await page.locator("nav a[href='#overview']").click();
+      await wait("#sites", "Site conditions");
+      assert.match(await text("#sites"), /iphone6s-01 inclination/);
+      assert.doesNotMatch(
+        await text("#sites"),
+        /Assessment available|Shadow mode|UNASSESSED|0 in maintenance/,
+      );
+      await check("initial-overview");
+      await page.locator("#sites a[href='#site/east']").first().click();
+      await wait("#decision", "4.6 / 100");
+      init.blocked = ["missing_T:baseline_required"];
+      init.clearance_blocks = [];
+      await refresh();
+      await wait("#decision", "An inclination baseline is required");
+      init.blocked = ["new_check:<untrusted>"];
+      await refresh();
+      await wait("#decision", "Unrecognized assessment check");
+      assert.equal(await page.locator("#decision untrusted").count(), 0);
+      init.blocked = [];
+      init.reasons = [];
+      await refresh();
+      await wait("#decision", "No confirmation reason reported");
+      init.quality = "degraded";
+      init.movement[0].inclination_deg = 0.2;
+      init.assessment.features.D.value = -0.0002;
+      init.assessment.features.T.value = 0.2;
+      init.candidates = [
+        {
+          ...candidate,
+          rule: "initial_normal",
+          target: "NORMAL",
+          required_ms: 30000,
+          eligible_ms: 18000,
+        },
+      ];
+      await refresh();
+      await wait("#decision", "18 of 30 seconds confirmed");
+      assert.doesNotMatch(await text("#contributions"), /-0.00/);
+      assert.equal(
+        await page.locator("#decision progress").getAttribute("value"),
+        "18000",
+      );
+      init.candidates = [];
+      init.blocked = ["movement_incomplete:duo-s-01/T"];
+      init.last_interruption = {
+        rule: "initial_normal",
+        reason: "condition_cleared",
+        at: warnings.evaluated_at - 1000,
+        blocked: init.blocked,
+      };
+      await refresh();
+      await wait("#decision", "78.1% observation coverage");
+      assert.equal(await page.locator("#decision progress").count(), 0);
+      await page.locator("#decision [data-key=checks]>summary").click();
+      await wait("#decision", "Last interruption");
+      await page.locator("#decision [data-key=checks]>summary").click();
+      const duoT = offlinePhone(init);
+      await refresh();
+      await wait("#contributions", "70.7% observation coverage");
+      assert.match(await text("#contributions"), /80% required/);
+      assert.match(
+        await text("#contributions"),
+        /Requires current inclination/,
+      );
+      assert.match(
+        await text("#contributions"),
+        /iphone6s-01 · Excluded for maintenance/,
+      );
+      await page.locator("#members [data-key=member-duo-s-01]>summary").click();
+      assert.match(
+        await text("#members"),
+        /3.533 s observed.*1.467 s before evaluation/,
+      );
+      Object.assign(duoT, {
+        samples: 5,
+        coverage: 0.9048,
+        eligible_ms: 4524,
+        short_receipt_span: true,
+        at: warnings.evaluated_at - 474,
+      });
+      await refresh();
+      await wait("#contributions", "Readings arrived too close together");
+      await check("coverage");
+      warnings.sites.east = east;
+      sites.sites[0].nodes[1].id = "probe-01";
+      await page.reload();
       await wait("#decision", "64.5 / 100");
       await page.locator("#sitePlot .Observed").waitFor({ state: "attached" });
       await page.locator("#transitions summary").first().waitFor();
@@ -175,7 +330,11 @@ try {
       assert.match(await text("#siteInspect"), /SAI/);
       if (width === 375) await page.locator("#sitePlot").tap();
       else await page.locator("#sitePlot").hover();
-      assert.match(await text("#siteInspect"), /coverage/);
+      assert.match(await text("#siteInspect"), /scoring inputs by weight/);
+      assert.doesNotMatch(
+        await text("#siteInspect"),
+        /Observation quality unavailable/,
+      );
       await page.locator("#decision .entry").press("Enter");
       const detail = await text("#transitions");
       assert.match(detail, /old-warning v2/);
@@ -189,7 +348,10 @@ try {
       await refresh();
       await wait("#decision", "33.0 points");
       assert.match(await text("#decision"), /33.0–63.0/);
-      assert.match(await text("#decision"), /70% evidence coverage/);
+      assert.match(
+        await text("#decision"),
+        /70% of scoring inputs available by weight/,
+      );
       assert.doesNotMatch(await text("#decision"), /47.1|33.0 \/ 100/);
       assert.equal(
         await page.locator("#decision progress").getAttribute("value"),
@@ -223,6 +385,13 @@ try {
         resume();
         gate = null;
         await wait("#decision", "8 / 10 s eligible");
+        warnings.evaluated_at -= 1000;
+        east.state = "NORMAL";
+        await refresh();
+        await wait("#decision", "Evaluation is outdated");
+        assert.match(await text("#decision"), /WATCH · Retained/);
+        assert.equal(await page.locator("#decision progress").count(), 0);
+        warnings.evaluated_at += 1000;
         east.state = "NORMAL";
         east.quality = "good";
         east.candidates = [
@@ -286,6 +455,7 @@ try {
         await wait("#decision", "Recovery to WARNING");
         east.candidates = [];
         east.blocked = ["displacement_persists:duo-s-01"];
+        east.active_overrides = [];
         east.supported = false;
         await refresh();
         await wait("#decision", "Recovery blocked");
@@ -318,6 +488,8 @@ try {
         warnings.error = "";
       }
       east.state = "WARNING";
+      east.last_support_at = warnings.evaluated_at - 70000;
+      east.blocked = ["missing_T:stale"];
       east.supported = false;
       east.quality = "unavailable";
       east.assessment.available_weight = 0;
@@ -326,7 +498,9 @@ try {
       east.summary.state = "unavailable";
       await refresh();
       await wait("#decision", "WARNING · Retained");
-      await wait("#decision", "SAI unavailable");
+      await wait("#decision", "Slope Anomaly Index unavailable");
+      await wait("#decision", "Last supporting observation");
+      assert.match(await text("#decision"), /11:00/);
       failure = true;
       await refresh();
       await wait("#decision", "Progress unavailable");
@@ -339,11 +513,11 @@ try {
       await page.selectOption("#siteChoice", "west");
       release();
       block = undefined;
-      await wait("#decision", "UNASSESSED");
-      await wait("#plotMessage", "No recorded live assessments");
+      await wait("#decision", "Awaiting assessment");
+      await wait("#plotMessage", "No assessment samples");
       assert.doesNotMatch(await text("#site"), /duo-s-01|old-warning|64.5/);
       await page.reload();
-      await wait("#decision", "UNASSESSED");
+      await wait("#decision", "Awaiting assessment");
       assert.equal(await page.inputValue("#siteChoice"), "west");
       assert.equal(await page.inputValue("#siteRange"), "1440");
       await page.locator("nav a[href='#overview']").click();

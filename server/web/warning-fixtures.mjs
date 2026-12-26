@@ -139,6 +139,7 @@ export function scenario() {
     resets: [],
     clearance_blocks: [],
     clearance_score_ceiling: 64.5,
+    minimum_observation_coverage: 0.8,
     clearance_coverage: 1,
     policy_digest: "current",
   };
@@ -280,6 +281,190 @@ export function scenario() {
   };
   return { east, west, candidate, warnings, sites, history };
 }
+// Example with complete selected inputs and a second, under-observed mount.
+// The two independent failures are possible together, not a live capture.
+export function awaiting(east) {
+  const v = structuredClone(east),
+    r = v.assessment;
+  const phone = "iphone6s-01";
+  const f = r.features;
+  Object.assign(f.T, {
+    node: phone,
+    value: 0.602,
+    score: 13.06,
+    contribution: 4.57,
+    coverage: 0.851,
+  });
+  Object.assign(f.D, {
+    node: phone,
+    value: -0.01,
+    score: 0,
+    contribution: 0,
+    coverage: 0.988,
+  });
+  Object.assign(f.S, { node: station, value: 0.1, score: 0, contribution: 0 });
+  Object.assign(f.S.components.level, {
+    value: 0.1,
+    score: 0,
+    component_contribution: 0,
+    coverage: undefined,
+  });
+  Object.assign(f.S.components.trend, {
+    value: -0.0001,
+    score: 0,
+    component_contribution: 0,
+    coverage: 0.992,
+  });
+  Object.assign(f.R, {
+    node: station,
+    value: 0,
+    score: 0,
+    contribution: 0,
+    coverage: 0.992,
+  });
+  Object.assign(f.V, { value: 0, score: 0, contribution: 0, coverage: 0.966 });
+  Object.assign(r, {
+    sai: 4.57,
+    observed_contribution: 4.57,
+    lower_bound: 4.57,
+    upper_bound: 4.57,
+    contributing_nodes: [station, phone],
+    nodes: [
+      {
+        node: station,
+        connectivity: "Reporting",
+        features: {
+          T: {
+            ...f.T,
+            node: station,
+            available: false,
+            value: null,
+            contribution: null,
+            quality: "insufficient_coverage",
+            coverage: 0.781,
+          },
+          D: {
+            ...f.D,
+            node: station,
+            available: false,
+            value: null,
+            contribution: null,
+            quality: "tilt_unavailable",
+          },
+          V: f.V,
+          S: f.S,
+          R: f.R,
+        },
+      },
+      {
+        node: phone,
+        connectivity: "Reporting",
+        features: { T: f.T, D: f.D, V: f.V },
+      },
+    ],
+  });
+  const missing = [
+    "movement_incomplete:duo-s-01/T",
+    "movement_incomplete:duo-s-01/D",
+  ];
+  return Object.assign(v, {
+    state: "UNASSESSED",
+    last_transition_id: 0,
+    last_rule: "",
+    entered_at: 0,
+    time_in_state_ms: 0,
+    quality: "insufficient",
+    supported: false,
+    candidates: [],
+    active_overrides: [],
+    movement: [
+      {
+        ...v.movement[0],
+        node: phone,
+        inclination_deg: 0.602,
+        rate_deg_min: -0.01,
+      },
+    ],
+    blocked: [
+      "watch:score_below_threshold",
+      ...missing,
+      "displacement_persists:" + phone,
+    ],
+    clearance_blocks: missing,
+    clearance_score_ceiling: 4.57,
+    reasons: ["assessment_insufficient", "awaiting_confirmation"],
+  });
+}
+export function offlinePhone(v) {
+  const r = v.assessment,
+    [mount, phone] = r.nodes;
+  phone.connectivity = "Disconnected";
+  for (const k of ["T", "D", "V"])
+    phone.features[k] = {
+      ...phone.features[k],
+      available: false,
+      quality: "maintenance",
+      coverage: undefined,
+      value: null,
+      score: null,
+      contribution: null,
+    };
+  Object.assign(mount.features.T, {
+    at: at - 1467,
+    samples: 4,
+    window_s: 5,
+    eligible_ms: 3533,
+    coverage: 0.7066,
+  });
+  Object.assign(mount.features.D, {
+    at: at - 1467,
+    samples: 59,
+    window_s: 60,
+    eligible_ms: 58500,
+    coverage: 0.975,
+  });
+  for (const k of ["T", "D"]) {
+    r.features[k] = {
+      unit: r.features[k].unit,
+      weight: r.features[k].weight,
+      available: false,
+      quality: "no_eligible_source",
+      samples: 0,
+      contribution: null,
+      score: null,
+      value: null,
+    };
+  }
+  Object.assign(r, {
+    status: "partial",
+    quality: "degraded",
+    sai: null,
+    observed_contribution: 0,
+    available_weight: 0.4,
+    lower_bound: 0,
+    upper_bound: 60,
+    contributing_nodes: [station],
+  });
+  v.summary = { state: "degraded", eligible: 1, reporting: 1, maintenance: 1 };
+  v.assessment_quality = "degraded";
+  v.movement = [];
+  v.clearance_blocks = [
+    "movement_incomplete:duo-s-01/T",
+    "movement_incomplete:duo-s-01/D",
+    "movement_incomplete:iphone6s-01/T",
+    "movement_incomplete:iphone6s-01/D",
+    "movement_incomplete:iphone6s-01/V",
+    "missing_T:no_eligible_source",
+    "missing_D:no_eligible_source",
+    "insufficient_evidence",
+    "maintenance_active",
+  ];
+  v.blocked = [...v.clearance_blocks, "release_score_not_met"];
+  v.clearance_coverage = 0.4;
+  v.clearance_score_ceiling = 60;
+  return mount.features.T;
+}
+
 export function partial(east) {
   const r = east.assessment;
   Object.assign(r, {
