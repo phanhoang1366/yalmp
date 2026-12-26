@@ -19,6 +19,22 @@ export async function checkExperiments(page, origin, check) {
   await wait("#expLive", "Stale");
   assert.equal(await page.locator("#expStart select option").count(), 9);
   await check("new-run");
+  await page.getByRole("link", { name: "Synthetic angle comparison" }).click();
+  await wait("#expResults", "equal steps");
+  assert.equal(await page.locator("#expResults a[download]").count(), 4);
+  const inspect = page.locator("#resultPlot input");
+  await inspect.press("ArrowRight");
+  assert.equal(await inspect.inputValue(), "1");
+  await page
+    .locator("#resultPlot select")
+    .selectOption({ label: "Signed error by reference" });
+  await page.locator("#resultPlot svg circle").first().waitFor();
+  await page.locator("#resultPlot svg").click();
+  await page.locator("#resultPlot").scrollIntoViewIfNeeded();
+  await check("analysis");
+  await click("Recalculate");
+  await wait("#expResults", "equal steps");
+  await page.locator("#expBack").click();
   await start("EXP-02");
   const input = page.locator("#expConfirm input[name=value]");
   for (const [v, h] of [
@@ -62,6 +78,7 @@ export async function checkExperiments(page, origin, check) {
     .click();
   await click("Finish experiment");
   await wait("#expReview", "skipped");
+  await wait("#expResults", "No retained measurements");
   await check("review");
   await page.locator("#expBack").click();
   await start("EXP-03");
@@ -89,6 +106,13 @@ export async function checkExperiments(page, origin, check) {
     .click();
   await click("Abort experiment");
   await wait("#expIntro", "aborted");
+  await wait("#expResults", "Action windows");
+  assert.equal(
+    await page
+      .locator("#expResults img, #expResults b:has-text('power restored')")
+      .count(),
+    0,
+  );
   await page.locator("#expBack").click();
   await start("CUSTOM");
   await page.locator("#expMark input[name=label]").fill("Reference mass");

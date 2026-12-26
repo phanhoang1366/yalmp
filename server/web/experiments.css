@@ -105,6 +105,44 @@
 #expReview {
   margin-top: 1.5rem;
 }
+#expResults:not(:empty) {
+  margin-block: 1rem;
+  border-top: 1px solid var(--line);
+}
+#expResults details {
+  margin-block: 0.65rem;
+}
+#expResults summary {
+  color: var(--accent);
+}
+#expResults .expPlot {
+  padding-block: 0.25rem;
+  margin-block: 0.5rem;
+}
+#expResults .expPlot input {
+  width: 100%;
+  accent-color: var(--accent);
+  padding: 0;
+}
+#expResults .expPlot output {
+  display: block;
+  min-height: 3em;
+  font-size: 0.9rem;
+}
+#expResults .expPlot svg {
+  cursor: crosshair;
+}
+#expResults .expPlot circle {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 2;
+}
+#expResults .expTitle select {
+  max-width: 100%;
+}
+#expResults .legend {
+  font-size: 0.9rem;
+}
 #experiments .expNotes {
   white-space: pre-wrap;
 }

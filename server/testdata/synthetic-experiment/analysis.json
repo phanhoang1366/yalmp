@@ -1,0 +1,808 @@
+{
+  "analysis_version": "1.0",
+  "availability": "Partial measurements",
+  "baselines": {
+    "duo-s-01": {
+      "coverage": 0,
+      "established_at": "2026-12-19T12:34:59.000Z",
+      "first_at": "1970-01-01T00:00:00.000Z",
+      "last_at": "1970-01-01T00:00:00.000Z",
+      "limits": {
+        "baseline_coverage": 0.95,
+        "baseline_s": 120,
+        "events_s": 300,
+        "feature_coverage": 0.8,
+        "long_s": 600,
+        "max_peak_g": 0.05,
+        "max_rms_g": 0.015,
+        "max_spread_deg": 0.5,
+        "recent_s": 10,
+        "return_band_deg": 0.5,
+        "short_s": 60
+      },
+      "max_peak_g": 0,
+      "max_rms_g": 0,
+      "pitch_deg": 0,
+      "revision": 2,
+      "roll_deg": 0,
+      "samples": 0,
+      "session": "",
+      "spread_deg": 0
+    },
+    "iphone6s-01": {
+      "coverage": 0,
+      "established_at": "2026-12-19T12:34:59.000Z",
+      "first_at": "1970-01-01T00:00:00.000Z",
+      "last_at": "1970-01-01T00:00:00.000Z",
+      "limits": {
+        "baseline_coverage": 0.95,
+        "baseline_s": 120,
+        "events_s": 300,
+        "feature_coverage": 0.8,
+        "long_s": 600,
+        "max_peak_g": 0.05,
+        "max_rms_g": 0.015,
+        "max_spread_deg": 0.5,
+        "recent_s": 10,
+        "return_band_deg": 0.5,
+        "short_s": 60
+      },
+      "max_peak_g": 0,
+      "max_rms_g": 0,
+      "pitch_deg": 0,
+      "revision": 1,
+      "roll_deg": 0,
+      "samples": 0,
+      "session": "",
+      "spread_deg": 0
+    }
+  },
+  "charts": [
+    {
+      "field": "Inclination",
+      "node": "duo-s-01",
+      "points": [
+        {
+          "at": "2026-12-19T12:35:00.000Z",
+          "break": true,
+          "value": 9.000000000000037
+        },
+        {
+          "at": "2026-12-19T12:35:02.000Z",
+          "break": true,
+          "value": 8.000000000000023
+        },
+        {
+          "at": "2026-12-19T12:35:11.000Z",
+          "break": true,
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:12.000Z",
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:13.000Z",
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:14.000Z",
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:15.000Z",
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:16.000Z",
+          "value": 6.999999999999959
+        },
+        {
+          "at": "2026-12-19T12:35:28.000Z",
+          "break": true,
+          "value": 1.9999999999999265
+        }
+      ],
+      "unit": "deg"
+    },
+    {
+      "field": "Inclination",
+      "node": "iphone6s-01",
+      "points": [
+        {
+          "at": "2026-12-19T12:35:00.000Z",
+          "break": true,
+          "value": 9.000000000000037
+        },
+        {
+          "at": "2026-12-19T12:35:02.000Z",
+          "break": true,
+          "value": 8.000000000000023
+        },
+        {
+          "at": "2026-12-19T12:35:11.000Z",
+          "break": true,
+          "value": 1.9000000000001107
+        },
+        {
+          "at": "2026-12-19T12:35:12.000Z",
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:13.000Z",
+          "value": 2.1000000000000476
+        },
+        {
+          "at": "2026-12-19T12:35:14.000Z",
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:15.000Z",
+          "value": 1.9999999999999265
+        },
+        {
+          "at": "2026-12-19T12:35:16.000Z",
+          "value": 6.999999999999959
+        },
+        {
+          "at": "2026-12-19T12:35:28.000Z",
+          "break": true,
+          "value": 1.9999999999999265
+        }
+      ],
+      "unit": "deg"
+    }
+  ],
+  "completed_steps": 2,
+  "data_cutoff": "2026-12-20T12:35:00Z",
+  "duration_ms": 29000,
+  "events": [
+    {
+      "at": "2026-12-19T12:35:00.000Z",
+      "revision": 1,
+      "type": "start"
+    },
+    {
+      "at": "2026-12-19T12:35:01.000Z",
+      "revision": 2,
+      "step": 1,
+      "type": "confirm",
+      "unit": "deg",
+      "value": 2
+    },
+    {
+      "at": "2026-12-19T12:35:16.000Z",
+      "revision": 3,
+      "step": 1,
+      "type": "advance"
+    },
+    {
+      "at": "2026-12-19T12:35:18.000Z",
+      "revision": 4,
+      "step": 2,
+      "type": "confirm",
+      "unit": "deg",
+      "value": 1
+    },
+    {
+      "at": "2026-12-19T12:35:29.000Z",
+      "revision": 5,
+      "step": 2,
+      "type": "finish"
+    }
+  ],
+  "experiment": {
+    "context": {
+      "mode": "",
+      "participants": [
+        {
+          "baseline_revision": 2,
+          "expected_env_ms": 5000,
+          "id": "duo-s-01",
+          "installation": "board-1",
+          "intervals": {
+            "env_s": 0,
+            "health_s": 0,
+            "position_s": null
+          },
+          "nominal_motion_ms": 1000,
+          "rain": {
+            "dry_adc": 4085,
+            "dry_samples": 6,
+            "dry_threshold": 3800,
+            "effective_at": "1970-01-01T00:00:00Z",
+            "max_gap_ms": 15000,
+            "method": "hysteresis",
+            "node": "duo-s-01",
+            "provisional": true,
+            "reference": "tap_water",
+            "sensor": "rain",
+            "version": 1,
+            "wet_adc": 1820,
+            "wet_samples": 2,
+            "wet_threshold": 3000
+          },
+          "role": "stationary",
+          "soil": {
+            "dry_adc": 3260,
+            "effective_at": "1970-01-01T00:00:00Z",
+            "method": "linear",
+            "node": "duo-s-01",
+            "provisional": true,
+            "reference": "air_water",
+            "sensor": "soil",
+            "version": 1,
+            "wet_adc": 1270
+          }
+        },
+        {
+          "baseline_revision": 1,
+          "expected_env_ms": 5000,
+          "id": "iphone6s-01",
+          "installation": "board-1",
+          "intervals": {
+            "env_s": 0,
+            "health_s": 0,
+            "position_s": null
+          },
+          "nominal_motion_ms": 1000,
+          "role": "stationary"
+        }
+      ],
+      "policy_digest": "",
+      "scoring": "laboratory-v1",
+      "scoring_version": 1,
+      "site_name": "Experimental slope",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "warning": "",
+      "warning_state": "",
+      "warning_version": 0
+    },
+    "current": 2,
+    "ended_at": "2026-12-19T12:35:29.000Z",
+    "id": 1,
+    "last_at": "2026-12-19T12:35:29.000Z",
+    "name": "Synthetic | EXP-02",
+    "nodes": [
+      "duo-s-01",
+      "iphone6s-01"
+    ],
+    "notes": "Synthetic test fixture only.",
+    "parameters": {
+      "length_mm": 300,
+      "observe_s": 50,
+      "settle_s": 10
+    },
+    "plan": {
+      "id": "EXP-02",
+      "instruction": "Use an independent reference. Finish each position before moving the board.",
+      "steps": [
+        {
+          "label": "Position the board and confirm the measured angle.",
+          "target": 0,
+          "unit": "deg"
+        },
+        {
+          "label": "Position the board and confirm the measured angle.",
+          "target": 1,
+          "unit": "deg"
+        },
+        {
+          "label": "Position the board and confirm the measured angle.",
+          "target": 2,
+          "unit": "deg"
+        },
+        {
+          "label": "Position the board and confirm the measured angle.",
+          "target": 3,
+          "unit": "deg"
+        },
+        {
+          "label": "Position the board and confirm the measured angle.",
+          "target": 5,
+          "unit": "deg"
+        },
+        {
+          "label": "Position the board and confirm the measured angle.",
+          "target": 2,
+          "unit": "deg"
+        },
+        {
+          "label": "Position the board and confirm the measured angle.",
+          "target": 0,
+          "unit": "deg"
+        }
+      ],
+      "title": "Static inclination",
+      "version": 1
+    },
+    "revision": 5,
+    "site": "lab-01",
+    "started_at": "2026-12-19T12:35:00.000Z",
+    "status": "completed",
+    "steps": [
+      {
+        "angle_deg": 2,
+        "confirmed_at": "2026-12-19T12:35:01.000Z",
+        "ended_at": "2026-12-19T12:35:16.000Z",
+        "observe_from": "2026-12-19T12:35:11.000Z",
+        "observe_until": "2026-12-19T12:35:16.000Z",
+        "started_at": "2026-12-19T12:35:00.000Z",
+        "status": "completed",
+        "unit": "deg",
+        "value": 2
+      },
+      {
+        "angle_deg": 1,
+        "confirmed_at": "2026-12-19T12:35:18.000Z",
+        "ended_at": "2026-12-19T12:35:29.000Z",
+        "observe_from": "2026-12-19T12:35:28.000Z",
+        "observe_until": "2026-12-19T12:35:29.000Z",
+        "started_at": "2026-12-19T12:35:16.000Z",
+        "status": "completed",
+        "unit": "deg",
+        "value": 1
+      },
+      {},
+      {},
+      {},
+      {},
+      {}
+    ],
+    "template": "EXP-02"
+  },
+  "generated_at": "2026-12-20T12:35:01Z",
+  "history": {
+    "assessment_edge_gap": false,
+    "first_assessment": null,
+    "last_assessment": null,
+    "nodes": [
+      {
+        "MOT": {
+          "first": "2026-12-19T12:35:00.000Z",
+          "last": "2026-12-19T12:35:28.000Z"
+        },
+        "baseline_changed": false,
+        "calibration_due": false,
+        "maintenance_changed": false,
+        "node": "duo-s-01"
+      },
+      {
+        "MOT": {
+          "first": "2026-12-19T12:35:00.000Z",
+          "last": "2026-12-19T12:35:28.000Z"
+        },
+        "baseline_changed": false,
+        "calibration_due": false,
+        "maintenance_changed": false,
+        "node": "iphone6s-01"
+      }
+    ],
+    "outside_retention": false,
+    "policy_changed": false,
+    "retention_days": 30
+  },
+  "indicators": [
+    {
+      "name": "Valid motion",
+      "node": "duo-s-01",
+      "note": "Received windows",
+      "unit": "%",
+      "value": 100
+    },
+    {
+      "name": "Impact count",
+      "node": "duo-s-01",
+      "note": "Stored counter deltas",
+      "unit": "events",
+      "value": 0
+    },
+    {
+      "name": "Vibration starts",
+      "node": "duo-s-01",
+      "note": "Stored counter deltas",
+      "unit": "events",
+      "value": 0
+    },
+    {
+      "name": "Vibration active",
+      "node": "duo-s-01",
+      "note": "Estimated using nominal periods",
+      "unit": "s",
+      "value": 0
+    },
+    {
+      "name": "Valid motion",
+      "node": "iphone6s-01",
+      "note": "Received windows",
+      "unit": "%",
+      "value": 100
+    },
+    {
+      "name": "Impact count",
+      "node": "iphone6s-01",
+      "note": "Stored counter deltas",
+      "unit": "events",
+      "value": 0
+    },
+    {
+      "name": "Vibration starts",
+      "node": "iphone6s-01",
+      "note": "Stored counter deltas",
+      "unit": "events",
+      "value": 0
+    },
+    {
+      "name": "Vibration active",
+      "node": "iphone6s-01",
+      "note": "Estimated using nominal periods",
+      "unit": "s",
+      "value": 0
+    }
+  ],
+  "intervals": [
+    {
+      "detail": "No recorded sample",
+      "from": "2026-12-19T12:35:00.000Z",
+      "kind": "Assessment gap",
+      "node": "",
+      "to": "2026-12-19T12:35:29.000Z"
+    },
+    {
+      "detail": "#2",
+      "from": "2026-12-19T12:35:00.000Z",
+      "kind": "Baseline",
+      "node": "duo-s-01",
+      "to": "2026-12-19T12:35:29.000Z"
+    },
+    {
+      "detail": "#1",
+      "from": "2026-12-19T12:35:00.000Z",
+      "kind": "Baseline",
+      "node": "iphone6s-01",
+      "to": "2026-12-19T12:35:29.000Z"
+    },
+    {
+      "detail": "Valid observation gap",
+      "from": "2026-12-19T12:35:02.000Z",
+      "kind": "MOT gap",
+      "node": "duo-s-01",
+      "to": "2026-12-19T12:35:11.000Z"
+    },
+    {
+      "detail": "Valid observation gap",
+      "from": "2026-12-19T12:35:02.000Z",
+      "kind": "MOT gap",
+      "node": "iphone6s-01",
+      "to": "2026-12-19T12:35:11.000Z"
+    },
+    {
+      "detail": "Valid observation gap",
+      "from": "2026-12-19T12:35:16.000Z",
+      "kind": "MOT gap",
+      "node": "duo-s-01",
+      "to": "2026-12-19T12:35:28.000Z"
+    },
+    {
+      "detail": "Valid observation gap",
+      "from": "2026-12-19T12:35:16.000Z",
+      "kind": "MOT gap",
+      "node": "iphone6s-01",
+      "to": "2026-12-19T12:35:28.000Z"
+    }
+  ],
+  "limitations": [
+    "Incomplete procedure. Only recorded intervals contribute.",
+    "Relative inclination is unsigned. Compare only with an independent rise from horizontal.",
+    "Reference uncertainty was not recorded.",
+    "No assessment samples available. The transition log is retained separately.",
+    "Live eligibility per reading, receipt-to-commit delay and uninterrupted candidate histories were not archived."
+  ],
+  "methods": [
+    "Statistics use original eligible observations. Sample SD requires two values. Percentiles interpolate at (n − 1)p. MAD is the median absolute deviation from the median.",
+    "Coverage is the union of nominal periods starting at valid samples, clipped to the interval. Counts and unsampled time cannot establish packet loss.",
+    "Signed delay is server receipt minus envelope time. Delivery P95 uses nearest rank with at least 20 observations. Device clocks and manual timing add uncertainty.",
+    "Recorded warnings retain their original policy. Assessment quality durations cover at most five seconds after each snapshot. Gaps remain unknown.",
+    "Angle error is measured minus confirmed degrees. Equal-step RMSE uses the mean of plateau mean squares. Repeatability uses separate plateau means."
+  ],
+  "observation_count": 18,
+  "outcome": "Not evaluated. The recorded template specifies no acceptance rule.",
+  "results": [
+    {
+      "basis": "step",
+      "bias": -7.349676423018536e-14,
+      "count": 5,
+      "coverage_pct": 100,
+      "field": "Inclination",
+      "mad": 0,
+      "mae": 7.349676423018536e-14,
+      "max": 1.9999999999999265,
+      "max_abs_error": 7.349676423018536e-14,
+      "mean": 1.9999999999999265,
+      "median": 1.9999999999999265,
+      "min": 1.9999999999999265,
+      "node": "duo-s-01",
+      "p05": 1.9999999999999265,
+      "p95": 1.9999999999999265,
+      "range": 0,
+      "reference": 2,
+      "reference_unit": "deg",
+      "rmse": 7.349676423018536e-14,
+      "sd": 0,
+      "step": 1,
+      "unit": "deg"
+    },
+    {
+      "basis": "step",
+      "bias": 0.9999999999999265,
+      "count": 1,
+      "coverage_pct": 100,
+      "field": "Inclination",
+      "mad": 0,
+      "mae": 0.9999999999999265,
+      "max": 1.9999999999999265,
+      "max_abs_error": 0.9999999999999265,
+      "mean": 1.9999999999999265,
+      "median": 1.9999999999999265,
+      "min": 1.9999999999999265,
+      "node": "duo-s-01",
+      "p05": 1.9999999999999265,
+      "p95": 1.9999999999999265,
+      "range": 0,
+      "reason": "One observation · SD unavailable",
+      "reference": 1,
+      "reference_unit": "deg",
+      "rmse": 0.9999999999999265,
+      "sd": null,
+      "step": 2,
+      "unit": "deg"
+    },
+    {
+      "basis": "equal steps",
+      "bias": 0.4999999999999265,
+      "count": 2,
+      "coverage_pct": null,
+      "field": "Inclination",
+      "mad": null,
+      "mae": 0.5,
+      "max": null,
+      "max_abs_error": 0.9999999999999265,
+      "mean": null,
+      "median": null,
+      "min": null,
+      "node": "duo-s-01",
+      "p05": null,
+      "p95": null,
+      "range": null,
+      "reference": null,
+      "rmse": 0.7071067811864955,
+      "sd": null,
+      "unit": "deg"
+    },
+    {
+      "basis": "samples",
+      "bias": 0.16666666666659316,
+      "count": 6,
+      "coverage_pct": null,
+      "field": "Inclination",
+      "mad": null,
+      "mae": 0.16666666666671567,
+      "max": null,
+      "max_abs_error": 0.9999999999999265,
+      "mean": null,
+      "median": null,
+      "min": null,
+      "node": "duo-s-01",
+      "p05": null,
+      "p95": null,
+      "range": null,
+      "reference": null,
+      "rmse": 0.40824829046383304,
+      "sd": null,
+      "unit": "deg"
+    },
+    {
+      "basis": "step",
+      "bias": -1.2433110097020973e-14,
+      "count": 5,
+      "coverage_pct": 100,
+      "field": "Inclination",
+      "mad": 0,
+      "mae": 0.040000000000031476,
+      "max": 2.1000000000000476,
+      "max_abs_error": 0.1000000000000476,
+      "mean": 1.9999999999999876,
+      "median": 1.9999999999999265,
+      "min": 1.9000000000001107,
+      "node": "iphone6s-01",
+      "p05": 1.9200000000000739,
+      "p95": 2.080000000000023,
+      "range": 0.1999999999999369,
+      "reference": 2,
+      "reference_unit": "deg",
+      "rmse": 0.06324555320334763,
+      "sd": 0.07071067811863244,
+      "step": 1,
+      "unit": "deg"
+    },
+    {
+      "basis": "step",
+      "bias": 0.9999999999999265,
+      "count": 1,
+      "coverage_pct": 100,
+      "field": "Inclination",
+      "mad": 0,
+      "mae": 0.9999999999999265,
+      "max": 1.9999999999999265,
+      "max_abs_error": 0.9999999999999265,
+      "mean": 1.9999999999999265,
+      "median": 1.9999999999999265,
+      "min": 1.9999999999999265,
+      "node": "iphone6s-01",
+      "p05": 1.9999999999999265,
+      "p95": 1.9999999999999265,
+      "range": 0,
+      "reason": "One observation · SD unavailable",
+      "reference": 1,
+      "reference_unit": "deg",
+      "rmse": 0.9999999999999265,
+      "sd": null,
+      "step": 2,
+      "unit": "deg"
+    },
+    {
+      "basis": "equal steps",
+      "bias": 0.49999999999995703,
+      "count": 2,
+      "coverage_pct": null,
+      "field": "Inclination",
+      "mad": null,
+      "mae": 0.519999999999979,
+      "max": null,
+      "max_abs_error": 0.9999999999999265,
+      "mean": null,
+      "median": null,
+      "min": null,
+      "node": "iphone6s-01",
+      "p05": null,
+      "p95": null,
+      "range": null,
+      "reference": null,
+      "rmse": 0.7085195833566813,
+      "sd": null,
+      "unit": "deg"
+    },
+    {
+      "basis": "samples",
+      "bias": 0.16666666666664406,
+      "count": 6,
+      "coverage_pct": null,
+      "field": "Inclination",
+      "mad": null,
+      "mae": 0.200000000000014,
+      "max": null,
+      "max_abs_error": 0.9999999999999265,
+      "mean": null,
+      "median": null,
+      "min": null,
+      "node": "iphone6s-01",
+      "p05": null,
+      "p95": null,
+      "range": null,
+      "reference": null,
+      "rmse": 0.4123105625617338,
+      "sd": null,
+      "unit": "deg"
+    }
+  ],
+  "schema_version": 1,
+  "skipped_steps": 0,
+  "streams": [
+    {
+      "count": 9,
+      "coverage_pct": 31.03448275862069,
+      "delay_count": 9,
+      "delayed": null,
+      "excluded": {},
+      "expected_estimate": 29,
+      "live_eligible": null,
+      "max_gap_ms": 12000,
+      "max_ms": 80,
+      "median_ms": 80,
+      "missing_estimate": 20,
+      "node": "duo-s-01",
+      "p95_ms": null,
+      "period_ms": 1000,
+      "phases": {
+        "adjustment": 2,
+        "observation": 6,
+        "settling": 1
+      },
+      "received_after_end": 0,
+      "status": "Available",
+      "stream": "MOT",
+      "valid": 9
+    },
+    {
+      "count": 0,
+      "coverage_pct": null,
+      "delay_count": 0,
+      "delay_limit_ms": 5000,
+      "delayed": null,
+      "excluded": {},
+      "expected_estimate": 6,
+      "live_eligible": null,
+      "max_gap_ms": null,
+      "max_ms": null,
+      "median_ms": null,
+      "missing_estimate": null,
+      "node": "duo-s-01",
+      "p95_ms": null,
+      "period_ms": 5000,
+      "received_after_end": 0,
+      "status": "No history or capability unknown",
+      "stream": "ENV",
+      "valid": 0
+    },
+    {
+      "count": 9,
+      "coverage_pct": 31.03448275862069,
+      "delay_count": 9,
+      "delayed": null,
+      "excluded": {},
+      "expected_estimate": 29,
+      "live_eligible": null,
+      "max_gap_ms": 12000,
+      "max_ms": 80,
+      "median_ms": 80,
+      "missing_estimate": 20,
+      "node": "iphone6s-01",
+      "p95_ms": null,
+      "period_ms": 1000,
+      "phases": {
+        "adjustment": 2,
+        "observation": 6,
+        "settling": 1
+      },
+      "received_after_end": 0,
+      "status": "Available",
+      "stream": "MOT",
+      "valid": 9
+    },
+    {
+      "count": 0,
+      "coverage_pct": null,
+      "delay_count": 0,
+      "delay_limit_ms": 5000,
+      "delayed": null,
+      "excluded": {},
+      "expected_estimate": 6,
+      "live_eligible": null,
+      "max_gap_ms": null,
+      "max_ms": null,
+      "median_ms": null,
+      "missing_estimate": null,
+      "node": "iphone6s-01",
+      "p95_ms": null,
+      "period_ms": 5000,
+      "received_after_end": 0,
+      "status": "No history or capability unknown",
+      "stream": "ENV",
+      "valid": 0
+    }
+  ],
+  "trials": null,
+  "warnings": {
+    "decisions": null,
+    "highest": "Unknown",
+    "initial": "Unknown",
+    "quality_ms": {
+      "unknown": 29000
+    },
+    "samples": null,
+    "state_ms": {
+      "Unknown": 29000
+    },
+    "transitions": 0
+  }
+}

@@ -1,5 +1,6 @@
 import { el, get, paint, escapeText as esc, table, fixed } from "./ui";
 import { siteClock } from "./time";
+import { showResults } from "./results";
 import type { Station } from "./main";
 import type { Sites } from "./assessment";
 import {
@@ -50,6 +51,7 @@ let detail: Detail | undefined,
   valid = false;
 let clockHandle = 0;
 function reset() {
+  showResults();
   serial++;
   before = 0;
   detail = undefined;
@@ -133,6 +135,7 @@ async function refresh() {
       );
       geometry(r);
       paint(el("expReview"), review(d));
+      showResults(r.ended_at ? r.id : undefined);
       paint(el("expList"), timeline(d, before));
       clearInterval(clockHandle);
       if (!r.ended_at) {
@@ -440,6 +443,7 @@ controls.onsubmit = (e) => {
     const parameters: Record<string, number | string> = {};
     for (const name of [
       "length_mm",
+      "height_uncertainty_mm",
       "settle_s",
       "observe_s",
       "soil_mass_g",

@@ -6,6 +6,8 @@ See [node maintenance](maintenance.md) for the local CLI, interval and assessmen
 
 Use [Experiments](experiments.md) to record physical actions, independent references and timed observations. Both builds include the API and [migration 007](migrations/007.sql). Recording uses the same administrator allowlist as maintenance.
 
+Open a completed or aborted experiment to [analyze observations and download the results](analysis.md). Analysis reads schema 7 on demand. No further migration or background service is required.
+
 Open [Site assessment](warning-dashboard.md) for live shadow decisions, evidence, eligible timers, recorded scores and transition explanations. Both builds record compact live samples every five seconds. Migration 006 starts history at upgrade. Earlier transitions remain inspectable. The guide includes storage estimates and a controlled demonstration.
 
 See [experimental site assessment](assessment.md) for optional site membership, installation references, feature definitions and the adjustable platform procedure.
@@ -118,6 +120,7 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 | `sites` | Site inventory, availability summaries, individual [assessment measurements](assessment.md) and [experimental scores](sai.md) |
 | `warnings` | Last completed shadow evaluation by site, support, evidence, candidate progress and [current recovery checks](warnings.md#current-recovery-checks) |
 | `experiments/templates`, `experiments`, `experiments/{id}` | Plans, paginated runs and recorded actions. See [recorder access and requests](experiments.md#api) for administrative writes. |
+| `experiments/{id}/analysis` | [Results and export formats](analysis.md#downloads) for a finished run. |
 | `warnings/history?site=ID` | Newest confirmed transitions with policy snapshots. Use `kind=all` for quality and configuration events, `limit=1..100` and `before=ID` to page |
 | `warnings/timeline?site=ID&from=MS&to=MS` | Recorded assessment samples and confirmed state intervals, up to 24 hours. See the [tuple format and limits](warning-dashboard.md#api-and-resource-limits). |
 | `nodes/{id}/maintenance` | Current interval or null. See [maintenance](maintenance.md) for optional authorized PUT and DELETE requests. |

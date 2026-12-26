@@ -128,6 +128,11 @@ export function configure(p: Plan) {
         "Pivot distance (mm)",
         'min="0.001" max="100000" step="any" value="300" required',
       ),
+      numeric(
+        "height_uncertainty_mm",
+        "Height uncertainty (± mm, optional)",
+        'min="0.000001" step="any"',
+      ),
     );
   if (p.id === "EXP-02")
     fields.push(

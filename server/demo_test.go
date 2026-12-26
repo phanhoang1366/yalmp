@@ -133,4 +133,30 @@ func TestGenerateDemo(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	// Exercise the actual analysis route over both clocks and the outage.
+	a := &app{db: db}
+	a.inventory, e = loadSites("deploy/sites.example.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	in := runStart("EXP-02")
+	in.Start.Name = "Synthetic angle comparison"
+	start, e := a.recordExperiment(t.Context(), 0, in, at-215000)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i, offset := range []int64{-210000, -149000, -148000, -87000, -86000, -25000} {
+		entry := runEvent(i+1, "advance", 1+i/2)
+		if i%2 == 0 {
+			entry.Event.Type = "confirm"
+			entry.Event.Value = numeric(float64(i / 2))
+			entry.Event.Unit = "deg"
+		}
+		if _, e = a.recordExperiment(t.Context(), start.ID, entry, at+offset); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e = a.recordExperiment(t.Context(), start.ID, runEvent(7, "finish", 0), at-20000); e != nil {
+		t.Fatal(e)
+	}
 }

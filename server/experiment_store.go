@@ -27,6 +27,7 @@ type experimentContext struct {
 type participant struct {
 	member
 	Source          string               `json:"source,omitempty"`
+	Capabilities    map[string]bool      `json:"capabilities,omitempty"`
 	Cadence         cadence              `json:"intervals"`
 	MotionMS        int64                `json:"nominal_motion_ms"`
 	EnvMS           int64                `json:"expected_env_ms"`
@@ -73,9 +74,20 @@ func (a *app) captureExperiment(ctx context.Context, tx *sql.Tx, x *experiment) 
 				}
 			}
 		}
-		err := tx.QueryRowContext(ctx, "SELECT source FROM nodes WHERE node=? AND source_inferred=0", id).Scan(&n.Source)
+		var caps []byte
+		err := tx.QueryRowContext(ctx, "SELECT source,meta->'capabilities' FROM nodes WHERE node=? AND source_inferred=0", id).Scan(&n.Source, &caps)
 		if err != nil && err != sql.ErrNoRows {
 			return err
+		}
+		// Keep only declared sensor flags. Older runs have no capability snapshot.
+		var flags map[string]bool
+		if json.Unmarshal(caps, &flags) == nil {
+			n.Capabilities = map[string]bool{}
+			for _, key := range []string{"accelerometer", "soil_moisture", "surface_wetness", "temperature", "humidity", "pressure", "ambient_light"} {
+				if v, ok := flags[key]; ok {
+					n.Capabilities[key] = v
+				}
+			}
 		}
 		ref, err := referenceAt(tx, x.Site, m, t)
 		if err != nil {

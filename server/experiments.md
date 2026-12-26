@@ -1,5 +1,7 @@
 # Physical experiment recorder · C.3.2.3.0
 
+For completed and aborted runs see [Results and export](analysis.md). New board runs can optionally record a height uncertainty in millimetres. This applies to measured heights only. New runs also retain available sensor capability flags alongside each participant.
+
 ## Upgrade and check
 
 1. Stage the embedded dashboard build for the Azure ARM64 host. Before opening the database with either new binary or CLI, stop the old service and save its executable and a consistent backup of the state directory, including the WAL. Leave Mosquitto running and keep the same client ID. [Migration 007](migrations/007.sql) runs automatically. Schema 6 executables refuse the new database. A rollback requires the matching backup and executable.
@@ -46,7 +48,7 @@ The database retains experiment metadata and ordered events independently of tel
 
 `SW_DAYS` defaults to **30 days**. Raw readings age by measurement time and assessment samples by five-second UTC bucket. Quality events also expire. Transitions, configuration events, baselines, maintenance and the recorder survive that pruning. Preserve important experiments **before the earliest required reading expires**, usually within 30 days of the start, earlier for warm-up data or shorter deployment retention. Pending broker data and collector outages can leave gaps even then. For now use a consistent SQLite backup plus the original non-secret site and profile files. Keep backups private because the underlying history may include locations.
 
-For C.3.2.3.1, export a bounded run bundle with a versioned manifest, events, steps, policy and baseline references, maintenance intervals, measurement and receipt clocks, validity flags, assessment samples and original transitions. Fetch long runs in bounded chunks, including a pre-run warm-up window. Attribute each node independently, exclude adjustment and settling from plateau metrics, split on configuration changes and report missing coverage explicitly. Keep retrospective notes separate from live latency calculations.
+Save the JSON and observations CSV before expiry. Each export uses a separate database snapshot. Preserve a consistent database backup for exact regeneration, including filter history before the run and original decision records.
 
 ## API
 

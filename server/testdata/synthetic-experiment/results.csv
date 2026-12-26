@@ -1,0 +1,21 @@
+experiment,template,site,version,cutoff_utc,step,node,measurement,unit,basis,reference,reference_unit,count,mean,median,sd,min,max,range,p05,p95,mad,bias,mae,rmse,max_abs_error,coverage_pct,excluded,value,availability,note
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,1,duo-s-01,Inclination,deg,step,2,deg,5,1.9999999999999265,1.9999999999999265,0,1.9999999999999265,1.9999999999999265,0,1.9999999999999265,1.9999999999999265,0,-7.349676423018536e-14,7.349676423018536e-14,7.349676423018536e-14,7.349676423018536e-14,100,,,available,
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,2,duo-s-01,Inclination,deg,step,1,deg,1,1.9999999999999265,1.9999999999999265,,1.9999999999999265,1.9999999999999265,0,1.9999999999999265,1.9999999999999265,0,0.9999999999999265,0.9999999999999265,0.9999999999999265,0.9999999999999265,100,,,available,One observation · SD unavailable
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,Inclination,deg,equal steps,,,2,,,,,,,,,,0.4999999999999265,0.5,0.7071067811864955,0.9999999999999265,,,,available,
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,Inclination,deg,samples,,,6,,,,,,,,,,0.16666666666659316,0.16666666666671567,0.40824829046383304,0.9999999999999265,,,,available,
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,1,iphone6s-01,Inclination,deg,step,2,deg,5,1.9999999999999876,1.9999999999999265,0.07071067811863244,1.9000000000001107,2.1000000000000476,0.1999999999999369,1.9200000000000739,2.080000000000023,0,-1.2433110097020973e-14,0.040000000000031476,0.06324555320334763,0.1000000000000476,100,,,available,
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,2,iphone6s-01,Inclination,deg,step,1,deg,1,1.9999999999999265,1.9999999999999265,,1.9999999999999265,1.9999999999999265,0,1.9999999999999265,1.9999999999999265,0,0.9999999999999265,0.9999999999999265,0.9999999999999265,0.9999999999999265,100,,,available,One observation · SD unavailable
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,Inclination,deg,equal steps,,,2,,,,,,,,,,0.49999999999995703,0.519999999999979,0.7085195833566813,0.9999999999999265,,,,available,
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,Inclination,deg,samples,,,6,,,,,,,,,,0.16666666666664406,0.200000000000014,0.4123105625617338,0.9999999999999265,,,,available,
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,Valid motion,%,indicator,,,0,,,,,,,,,,,,,,,,100,available,Received windows
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,Impact count,events,indicator,,,0,,,,,,,,,,,,,,,,0,available,Stored counter deltas
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,Vibration starts,events,indicator,,,0,,,,,,,,,,,,,,,,0,available,Stored counter deltas
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,Vibration active,s,indicator,,,0,,,,,,,,,,,,,,,,0,available,Estimated using nominal periods
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,Valid motion,%,indicator,,,0,,,,,,,,,,,,,,,,100,available,Received windows
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,Impact count,events,indicator,,,0,,,,,,,,,,,,,,,,0,available,Stored counter deltas
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,Vibration starts,events,indicator,,,0,,,,,,,,,,,,,,,,0,available,Stored counter deltas
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,Vibration active,s,indicator,,,0,,,,,,,,,,,,,,,,0,available,Estimated using nominal periods
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,MOT,ms,delivery,,,9,,80,,,80,,,,,,,,,31.03448275862069,,,Available,"9 received, 9 valid, 29 expected, max gap 12000 ms"
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,duo-s-01,ENV,ms,delivery,,,0,,,,,,,,,,,,,,,,,No history or capability unknown,"0 received, 0 valid, 6 expected"
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,MOT,ms,delivery,,,9,,80,,,80,,,,,,,,,31.03448275862069,,,Available,"9 received, 9 valid, 29 expected, max gap 12000 ms"
+1,EXP-02,lab-01,1.0,2026-12-20T12:35:00Z,,iphone6s-01,ENV,ms,delivery,,,0,,,,,,,,,,,,,,,,,No history or capability unknown,"0 received, 0 valid, 6 expected"

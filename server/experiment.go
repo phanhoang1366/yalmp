@@ -61,12 +61,13 @@ func templates() []experimentTemplate {
 }
 
 type experimentParameters struct {
-	Length  *float64 `json:"length_mm,omitempty"`
-	Settle  *int     `json:"settle_s,omitempty"`
-	Observe *int     `json:"observe_s,omitempty"`
-	Mass    *float64 `json:"soil_mass_g,omitempty"`
-	Depth   *float64 `json:"depth_mm,omitempty"`
-	Soil    string   `json:"soil,omitempty"`
+	Length      *float64 `json:"length_mm,omitempty"`
+	Uncertainty *float64 `json:"height_uncertainty_mm,omitempty"`
+	Settle      *int     `json:"settle_s,omitempty"`
+	Observe     *int     `json:"observe_s,omitempty"`
+	Mass        *float64 `json:"soil_mass_g,omitempty"`
+	Depth       *float64 `json:"depth_mm,omitempty"`
+	Soil        string   `json:"soil,omitempty"`
 }
 
 type experimentStart struct {
@@ -185,10 +186,10 @@ func (a *app) newExperiment(in experimentStart, t int64) (experiment, error) {
 			v := 300.
 			p.Length = &v
 		}
-		if !(*p.Length > 0 && *p.Length <= 100000) {
+		if !(*p.Length > 0 && *p.Length <= 100000) || p.Uncertainty != nil && !(*p.Uncertainty > 0 && *p.Uncertainty <= *p.Length) {
 			return x, badExperiment
 		}
-	} else if p.Length != nil {
+	} else if p.Length != nil || p.Uncertainty != nil {
 		return x, badExperiment
 	}
 	if x.Template == "EXP-02" {
