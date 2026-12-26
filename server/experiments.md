@@ -1,6 +1,8 @@
-# Physical experiment recorder · C.3.2.3.0
+# Physical experiment recorder
 
 For completed and aborted runs see [Results and export](analysis.md). New board runs can optionally record a height uncertainty in millimetres. This applies to measured heights only. New runs also retain available sensor capability flags alongside each participant.
+
+The [template audit](analysis-audit.md) covers the C.3.2.3.1.1 changes. This refinement uses the existing schema 7. Runs already in progress keep the plan and timers saved at start.
 
 ## Upgrade and check
 
@@ -22,11 +24,13 @@ Choose the site, template and participating nodes. Review connectivity, calibrat
 | EXP-02 · Static inclination | Measure the pivot distance along the board. Position at each target, enter the independently measured angle or height and confirm. Wait through settling and observation. Press **Leave position** before touching the mount again. Repeat 0°, 1°, 2°, 3°, 5°, 2°, 0°. |
 | EXP-03 · Disturbance rejection | Press a tap, vibration or handling button once per physical action. Pair **Start disturbance** with **End disturbance** for sustained vibration. Mark the return to stability. |
 | EXP-04 · Progressive inclination | Aim for 0° through 3° in 0.5° increments one minute apart. Leave the previous position before adjusting, then confirm the actual reference. Hold the last position for two minutes. Deviations from the suggested schedule are allowed. |
-| EXP-05A · Rain plate | Start dry, try one, three and five droplets, then mostly wet and drying conditions. Confirm each actual application, adding the count when known. Finish each step before changing the plate. Droplet counts cannot establish rainfall intensity. |
+| EXP-05A · Rain plate | Start dry, try one, three and five droplets, then mostly wet and drying conditions. Choose **Applied 1 drop** or the equivalent button only when that quantity was applied. Alternatively, enter the actual count and press **Confirm action**. A blank count records the action alone. Zero is a valid count. Finish each step before changing the plate. Droplet counts cannot establish rainfall intensity. |
 | EXP-05B · Soil response | Record the starting mass, insertion depth and description if known. Confirm cumulative additions, suggested at 0–50 mL in 10 mL increments. Adjust the amount or skip a target. Hold depth steady. Cumulative water alone cannot establish volumetric water content. Calibration remains unchanged. |
 | EXP-06 · Combined response | Mark stable conditions, impact, wetting, inclination changes, hold, return and recovery independently. Use a numerical marker for the actual angle. A suggested action label records no measured reference. Continue regardless of warning behaviour. |
 | EXP-07 · Fault tolerance | Perform each fault and restoration manually. Record the intended interruption before stopping a service. After recovery add a retrospective note about anything that happened while the recorder was unavailable. Buttons have no device, service or maintenance effects. |
 | CUSTOM · Free-form | Name the run. Enter named actions or measurements with units, optionally targeting a participant. Record observations in notes. |
+
+For new environmental runs, choose settling and observation times before starting. The plate defaults to 15 s then 60 s. Soil defaults to 60 s then 120 s. These are laboratory starting points. Set settling to 0 to begin observation immediately. Confirm after manipulating the sensor. During the timed step, **Extend by 60 s** adds observation time before the deadline. Finishing early clips the interval. A completed timer says nothing about whether the signal stabilized. Version 1 plate and soil steps still run from confirmation to manual departure.
 
 **Finish step** or **Leave position** closes the current step, including early completion. **Skip step** applies to a position you have not confirmed. After the final step use **Finish or abort**. Finishing closes an active plateau, including an early one. An unconfirmed step stays unfinished. Later untouched steps stay unstarted. An open disturbance must be ended before finishing. Aborting preserves the open disturbance without fabricating an end marker. Both terminal states retain the timeline and release the site for another run.
 
@@ -48,7 +52,7 @@ The database retains experiment metadata and ordered events independently of tel
 
 `SW_DAYS` defaults to **30 days**. Raw readings age by measurement time and assessment samples by five-second UTC bucket. Quality events also expire. Transitions, configuration events, baselines, maintenance and the recorder survive that pruning. Preserve important experiments **before the earliest required reading expires**, usually within 30 days of the start, earlier for warm-up data or shorter deployment retention. Pending broker data and collector outages can leave gaps even then. For now use a consistent SQLite backup plus the original non-secret site and profile files. Keep backups private because the underlying history may include locations.
 
-Save the JSON and observations CSV before expiry. Each export uses a separate database snapshot. Preserve a consistent database backup for exact regeneration, including filter history before the run and original decision records.
+Save the JSON and observations CSV before expiry. Downloads from one results view use a common receipt cutoff and check the data ID against each new database snapshot. If the data has changed, recalculate and download the set again. Preserve a consistent database backup for exact regeneration, including filter history before the run and original decision records.
 
 ## API
 
@@ -72,4 +76,4 @@ Example bodies for a start and its first confirmation follow. Use a fresh 12–6
 {"request_id":"example-event-0001","revision":1,"event":{"type":"confirm","step":1,"value":0,"unit":"deg"}}
 ```
 
-Step actions are `confirm`, `advance` and `skip` with a one-based current step. References accept `deg` or `mm` for board steps, integer `drops` for plate steps and nondecreasing `mL` for soil. Other actions are `marker` with a label and optional numerical value and unit, `note`, `retrospective`, `disturbance_start`, `disturbance_end`, `finish` and `abort`. Runs allow up to 64 participants. Observation duration is 1 second through 7 days and settling is 0–3,600 seconds. Notes allow 1,000 characters. A stale revision, conflicting request identifier, invalid sequence or duplicate active site returns 409. Refresh before submitting another action.
+Step actions are `confirm`, `advance` and `skip` with a one-based current step. Timed environmental steps also accept `extend`, which adds 60 s up to the seven-day limit. Set `settle_s` and `observe_s` in the start parameters. For a plate step, `{"type":"confirm","step":1}` records an action only. A confirmation with `"value":0,"unit":"drops"` records an entered count. Add `"applied_target":true` only for explicit application of the saved suggestion. The server checks the value and unit against that step. References accept `deg` or `mm` for board steps, integer `drops` for plate steps and nondecreasing `mL` for soil. Other actions are `marker` with a label and optional numerical value and unit, `note`, `retrospective`, `disturbance_start`, `disturbance_end`, `finish` and `abort`. Runs allow up to 64 participants. Observation duration is 1 second through 7 days and settling is 0–3,600 seconds. Notes allow 1,000 characters. A stale revision, conflicting request identifier, invalid sequence or duplicate active site returns 409. Refresh before submitting another action.

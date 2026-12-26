@@ -52,8 +52,8 @@ func templates() []experimentTemplate {
 		{"EXP-02", 1, "Static inclination", "Use an independent reference. Finish each position before moving the board.", nil, fixed},
 		{"EXP-03", 1, "Transient disturbance rejection", "Mark each disturbance as it happens. Use start and end for sustained vibration.", []string{"Gentle table tap", "Firm table tap", "Brief vibration", "Accidental handling", "Return to stable conditions"}, nil},
 		{"EXP-04", 1, "Progressive inclination", "Aim for one step per minute. Confirm actual positions and hold the final one for two minutes.", nil, stair},
-		{"EXP-05A", 1, "Rain plate response", "Confirm each action on the plate. Count droplets where practical. Counts do not measure rainfall intensity.", nil, rain},
-		{"EXP-05B", 1, "Soil moisture response", "Keep the insertion depth steady. Record cumulative water added, not volumetric moisture.", nil, soil},
+		{"EXP-05A", 2, "Rain plate response", "Confirm each action on the plate. Count droplets where practical. Counts do not measure rainfall intensity.", nil, rain},
+		{"EXP-05B", 2, "Soil moisture response", "Keep the insertion depth steady. Record cumulative water added.", nil, soil},
 		{"EXP-06", 1, "Combined response", "Record each physical change independently. Continue even if the warning behaves unexpectedly.", []string{"Stable starting conditions", "Transient impact", "Wet rain plate", "Increase soil moisture", "Raise to about 1.5°", "Raise to about 3.5°", "Raise to about 5.5°", "Hold displaced position", "Return to baseline", "Observe recovery"}, nil},
 		{"EXP-07", 1, "Fault tolerance", "Perform changes manually. These buttons only record markers. After downtime add a retrospective note.", []string{"Stop mobile publisher", "Disconnect STM32 telemetry", "Disconnect environmental sensor", "Disable gateway connectivity", "Restore gateway connectivity", "Stop collector", "Restart collector", "Enter maintenance", "Exit maintenance", "Restore normal operation"}, nil},
 		{"CUSTOM", 1, "Free-form experiment", "Record actions, independent measurements and notes.", nil, nil},
@@ -80,25 +80,27 @@ type experimentStart struct {
 }
 
 type experimentAction struct {
-	Type  string   `json:"type"`
-	Step  int      `json:"step,omitempty"`
-	Label string   `json:"label,omitempty"`
-	Node  string   `json:"node,omitempty"`
-	Value *float64 `json:"value,omitempty"`
-	Unit  string   `json:"unit,omitempty"`
-	Notes string   `json:"notes,omitempty"`
+	AppliedTarget bool     `json:"applied_target,omitempty"`
+	Type          string   `json:"type"`
+	Step          int      `json:"step,omitempty"`
+	Label         string   `json:"label,omitempty"`
+	Node          string   `json:"node,omitempty"`
+	Value         *float64 `json:"value,omitempty"`
+	Unit          string   `json:"unit,omitempty"`
+	Notes         string   `json:"notes,omitempty"`
 }
 
 type experimentStep struct {
-	Started      int64    `json:"started_at,omitempty"`
-	Confirmed    int64    `json:"confirmed_at,omitempty"`
-	Value        *float64 `json:"value,omitempty"`
-	Unit         string   `json:"unit,omitempty"`
-	Angle        *float64 `json:"angle_deg,omitempty"`
-	ObserveFrom  int64    `json:"observe_from,omitempty"`
-	ObserveUntil int64    `json:"observe_until,omitempty"`
-	End          int64    `json:"ended_at,omitempty"`
-	Status       string   `json:"status,omitempty"`
+	AppliedTarget bool     `json:"applied_target,omitempty"`
+	Started       int64    `json:"started_at,omitempty"`
+	Confirmed     int64    `json:"confirmed_at,omitempty"`
+	Value         *float64 `json:"value,omitempty"`
+	Unit          string   `json:"unit,omitempty"`
+	Angle         *float64 `json:"angle_deg,omitempty"`
+	ObserveFrom   int64    `json:"observe_from,omitempty"`
+	ObserveUntil  int64    `json:"observe_until,omitempty"`
+	End           int64    `json:"ended_at,omitempty"`
+	Status        string   `json:"status,omitempty"`
 }
 
 type experimentData struct {
@@ -192,9 +194,10 @@ func (a *app) newExperiment(in experimentStart, t int64) (experiment, error) {
 	} else if p.Length != nil || p.Uncertainty != nil {
 		return x, badExperiment
 	}
-	if x.Template == "EXP-02" {
+	environment := x.Template == "EXP-05A" || x.Template == "EXP-05B"
+	if x.Template == "EXP-02" || environment {
 		if p.Settle == nil {
-			v := 10
+			v := map[string]int{"EXP-02": 10, "EXP-05A": 15, "EXP-05B": 60}[x.Template]
 			p.Settle = &v
 		}
 		if *p.Settle < 0 || *p.Settle > 3600 {
@@ -203,12 +206,9 @@ func (a *app) newExperiment(in experimentStart, t int64) (experiment, error) {
 	} else if p.Settle != nil {
 		return x, badExperiment
 	}
-	if x.Template == "EXP-01" || x.Template == "EXP-02" {
+	if x.Template == "EXP-01" || x.Template == "EXP-02" || environment {
 		if p.Observe == nil {
-			v := 50
-			if x.Template == "EXP-01" {
-				v = 1800
-			}
+			v := map[string]int{"EXP-01": 1800, "EXP-02": 50, "EXP-05A": 60, "EXP-05B": 120}[x.Template]
 			p.Observe = &v
 		}
 		if *p.Observe < 1 || *p.Observe > 7*86400 {
@@ -287,7 +287,11 @@ func (x *experiment) confirm(s *experimentStep, e experimentAction, t int64) err
 	default:
 		return wrongStep
 	}
-	s.Confirmed, s.Value, s.Unit = t, e.Value, e.Unit
+	// Existing v1 environmental runs have no saved timer.
+	if (x.Template == "EXP-05A" || x.Template == "EXP-05B") && x.Parameters.Observe != nil && x.Parameters.Settle != nil {
+		settle, observe = *x.Parameters.Settle, *x.Parameters.Observe
+	}
+	s.Confirmed, s.Value, s.Unit, s.AppliedTarget = t, e.Value, e.Unit, e.AppliedTarget
 	s.ObserveFrom = t + int64(settle)*1000
 	if observe > 0 {
 		s.ObserveUntil = s.ObserveFrom + int64(observe)*1000
@@ -312,7 +316,22 @@ func (x *experiment) apply(e *experimentAction, t int64) error {
 	if x.Current > 0 {
 		s = &x.Steps[x.Current-1]
 	}
+	if e.AppliedTarget {
+		if e.Type != "confirm" || x.Template != "EXP-05A" || s == nil || e.Value == nil {
+			return badExperiment
+		}
+		p := x.Plan.Steps[x.Current-1]
+		if p.Target == nil || *p.Target != *e.Value || p.Unit != e.Unit {
+			return badExperiment
+		}
+	}
 	switch e.Type {
+	case "extend":
+		if s == nil || e.Step != x.Current || x.Template != "EXP-05A" && x.Template != "EXP-05B" || s.ObserveUntil <= t || s.ObserveUntil-s.ObserveFrom+60000 > 7*day {
+			return wrongStep
+		}
+		s.ObserveUntil += 60000
+		return nil
 	case "confirm", "advance", "skip":
 		if s == nil || e.Step != x.Current {
 			return wrongStep

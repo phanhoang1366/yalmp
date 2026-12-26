@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sort"
 )
 
 func (s *runStream) measurements() {
@@ -64,7 +65,7 @@ func (s *runStream) measurements() {
 			lo, hi := step.ObserveFrom, step.ObserveUntil
 			p := subSeries(c.points, lo, hi)
 			if c.name == "Plate" {
-				s.plateResult(i+1, p, step)
+				s.plateResult(i+1, step)
 				continue
 			}
 			row := s.result(c, p, i+1, lo, hi)
@@ -153,13 +154,21 @@ func (s *runStream) result(c *channel, p []seriesPoint, step int, from, to int64
 	if step > 0 {
 		row.Basis = "step"
 	}
+	if s.a.Run.Template == "EXP-01" {
+		row.Excluded = c.excluded[1]
+	}
 	if to <= from {
 		row.Reason = "No observation interval"
 		return row
 	}
 	if len(p) == 0 {
 		row.Reason = "No eligible measurements"
-		if len(row.Excluded) == 0 {
+		outside := row.Excluded["adjustment"] + row.Excluded["settling"] + row.Excluded["after observation"]
+		count := 0
+		for _, n := range row.Excluded {
+			count += n
+		}
+		if count == outside {
 			row.Coverage = nil
 			row.Reason = "No observations in interval"
 		}
@@ -203,32 +212,87 @@ func (s *runStream) repeats(steps []measurementResult) {
 	}
 }
 
-func (s *runStream) plateResult(i int, p []seriesPoint, step experimentStep) {
-	if len(p) == 0 {
-		s.a.metric(s.n.ID, i, "Plate classification", "", nil, "No classified readings")
-		return
+type plateSample struct {
+	at                      int64
+	state, session, gateway string
+}
+type plateChange struct {
+	From        string `json:"prior_state"`
+	To          string `json:"new_state"`
+	At          int64  `json:"at"`
+	SinceAction int64  `json:"since_action_ms"`
+}
+type plateResponse struct {
+	Node    string        `json:"node"`
+	Step    int           `json:"step"`
+	Before  string        `json:"before"`
+	Initial string        `json:"initial"`
+	Final   string        `json:"final"`
+	Wet     *int64        `json:"first_wet_ms"`
+	Dry     *int64        `json:"first_dry_ms"`
+	Changes []plateChange `json:"changes"`
+}
+
+// Use the preceding acquisition, including during adjustment. Never bridge
+// missing, unknown, stale or interrupted classification evidence.
+func (s *runStream) plateWindow(from, until int64) plateResponse {
+	r := plateResponse{Node: s.n.ID, Before: "Unknown", Initial: "Unavailable", Final: "Unavailable"}
+	limit := s.report.Period * 3 / 2
+	if s.n.Rain != nil {
+		limit = min(limit, s.n.Rain.MaxGap)
 	}
-	label := "Dry"
-	if p[len(p)-1].Value == 1 {
-		label = "Wet"
+	var prior plateSample
+	start := sort.Search(len(s.plateHistory), func(j int) bool { return s.plateHistory[j].at >= from })
+	if start > 0 {
+		prior = s.plateHistory[start-1]
 	}
-	s.a.metric(s.n.ID, i, "Last plate state", "wet = 1", numeric(p[len(p)-1].Value), label)
-	wetSeen := false
-	for _, v := range p {
-		if wetSeen && v.Value == 1 {
-			continue
+	for _, p := range s.plateHistory[start:] {
+		if p.at >= until {
+			break
 		}
-		if v.Value == 1 || i == 6 && v.Value == 0 {
-			state := "wet"
-			wetSeen = v.Value == 1
-			if v.Value == 0 {
-				state = "dry"
-			}
-			s.a.metric(s.n.ID, i, "First "+state+" reading", "s", numeric(float64(v.At-step.Confirmed)/1000), "May already have been "+state)
-			if i != 6 || v.Value == 0 {
-				break
+		continuous := prior.at > 0 && prior.session == p.session && prior.gateway == p.gateway && prior.at < p.at && p.at-prior.at <= limit
+		if r.Initial == "Unavailable" {
+			r.Initial = p.state
+			if continuous {
+				r.Before = prior.state
 			}
 		}
+		dt := p.at - from
+		if p.state == "Wet" && r.Wet == nil {
+			r.Wet = &dt
+		}
+		if p.state == "Dry" && r.Dry == nil {
+			r.Dry = &dt
+		}
+		if continuous && prior.state != "Unknown" && p.state != "Unknown" && p.state != prior.state {
+			r.Changes = append(r.Changes, plateChange{prior.state, p.state, p.at, dt})
+		}
+		r.Final = p.state
+		prior = p
+	}
+	if r.Final != "Unavailable" && until-prior.at > limit {
+		r.Final = "Unknown"
+	}
+	return r
+}
+
+func (s *runStream) plateResult(i int, step experimentStep) {
+	r := s.plateWindow(step.Confirmed, step.ObserveUntil)
+	r.Step = i
+	s.a.Plate = append(s.a.Plate, r)
+	var state *float64
+	if r.Final == "Wet" {
+		state = numeric(1)
+	} else if r.Final == "Dry" {
+		state = numeric(0)
+	}
+	// Preserve machine-readable indicators for existing CSV consumers.
+	s.a.metric(s.n.ID, i, "Last plate state", "wet = 1", state, r.Final)
+	if r.Wet != nil {
+		s.a.metric(s.n.ID, i, "First wet reading", "s", numeric(float64(*r.Wet)/1000), "From action, including settling")
+	}
+	if r.Dry != nil {
+		s.a.metric(s.n.ID, i, "First dry reading", "s", numeric(float64(*r.Dry)/1000), "From action, including settling")
 	}
 }
 
@@ -240,11 +304,12 @@ func (s *runStream) responseDelay(i int, c *channel) {
 		return
 	}
 	before := subSeries(s.paired, prev.ObserveFrom, prev.ObserveUntil)
-	raw := subSeries(s.paired, step.ObserveFrom, step.ObserveUntil)
-	filtered := subSeries(c.points, step.ObserveFrom, step.ObserveUntil)
+	after := subSeries(s.paired, step.ObserveFrom, step.ObserveUntil)
+	raw := subSeries(s.paired, step.Confirmed, step.ObserveUntil)
+	filtered := subSeries(c.points, step.Confirmed, step.ObserveUntil)
 	var delay *float64
-	if len(before) >= 3 && len(raw) >= 3 && len(raw) == len(filtered) {
-		x, y := *describe(valuesOf(before)).Median, *describe(valuesOf(raw)).Median
+	if len(before) >= 3 && len(after) >= 3 && len(raw) == len(filtered) {
+		x, y := *describe(valuesOf(before)).Median, *describe(valuesOf(after)).Median
 		if x != y {
 			passed := func(v float64) bool { return math.Copysign(1, y-x)*(v-(x+y)/2) >= 0 }
 			crossing := func(p []seriesPoint) int64 {

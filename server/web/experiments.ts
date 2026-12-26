@@ -464,7 +464,18 @@ controls.onsubmit = (e) => {
     });
   } else if (detail) {
     const confirm = form.id === "expConfirm";
-    const value = str("value");
+    const pressed = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+    const applied = confirm && pressed?.name === "applied";
+    if (
+      applied &&
+      str("value") &&
+      Number(str("value")) !== Number(pressed.value)
+    ) {
+      notice.textContent =
+        "Use Confirm action to save the entered count, or clear it before applying the suggestion.";
+      return;
+    }
+    const value = applied ? pressed.value : str("value");
     if (!confirm && Boolean(value) !== Boolean(str("unit"))) {
       notice.textContent = "Enter both a reference value and its unit.";
       return;
@@ -477,6 +488,7 @@ controls.onsubmit = (e) => {
           label: str("label"),
           node: str("node"),
           notes: str("notes"),
+          ...(applied ? { applied_target: true } : {}),
           ...(value ? { value: Number(value), unit: str("unit") } : {}),
         },
       },

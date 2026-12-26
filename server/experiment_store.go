@@ -244,8 +244,8 @@ func (a *app) experimentHistory(ctx context.Context, tx *sql.Tx, x experiment, t
 		for _, kind := range []string{"MOT", "ENV"} {
 			var lo, hi *int64
 			err = tx.QueryRowContext(ctx, `SELECT
-    (SELECT at FROM readings WHERE node=?1 AND kind=?2 AND at BETWEEN ?3 AND ?4 ORDER BY at LIMIT 1),
-    (SELECT at FROM readings WHERE node=?1 AND kind=?2 AND at BETWEEN ?3 AND ?4 ORDER BY at DESC LIMIT 1)`, n.ID, kind, from, to).Scan(&lo, &hi)
+    (SELECT at FROM readings WHERE node=?1 AND kind=?2 AND at BETWEEN ?3 AND ?4 AND seen<=?5 ORDER BY at LIMIT 1),
+    (SELECT at FROM readings WHERE node=?1 AND kind=?2 AND at BETWEEN ?3 AND ?4 AND seen<=?5 ORDER BY at DESC LIMIT 1)`, n.ID, kind, from, to, t).Scan(&lo, &hi)
 			if err != nil {
 				return nil, err
 			}

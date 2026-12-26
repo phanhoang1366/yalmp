@@ -159,4 +159,5 @@ func TestGenerateDemo(t *testing.T) {
 	if _, e = a.recordExperiment(t.Context(), start.ID, runEvent(7, "finish", 0), at-20000); e != nil {
 		t.Fatal(e)
 	}
+	rainFixture(t, a, at-1800000)
 }

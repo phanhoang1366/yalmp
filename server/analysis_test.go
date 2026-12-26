@@ -48,6 +48,9 @@ type analysisFixture struct {
 
 func startAnalysis(t *testing.T, a *app, kind string) *analysisFixture {
 	in := runStart(kind)
+	if kind == "EXP-05A" || kind == "EXP-05B" {
+		in.Start.Parameters.Settle = new(int)
+	}
 	in.Start.Name = "Synthetic | " + kind
 	in.Start.Notes = "Synthetic test fixture only."
 	a.inventory.Sites[0].Timezone = "Asia/Ho_Chi_Minh"
@@ -294,7 +297,7 @@ func TestAnalysisOvernight(t *testing.T) {
 func TestAnalysisExamples(t *testing.T) {
 	f := boardAnalysis(t)
 	var data bytes.Buffer
-	a, err := f.a.analyze(context.Background(), 1, saiTime+day, &observationsCSV{w: csv.NewWriter(&data)})
+	a, err := f.a.analyze(context.Background(), 1, saiTime+day, &observationsCSV{w: csv.NewWriter(&data), generated: iso(saiTime + day + 1000)})
 	if err != nil {
 		t.Fatal(err)
 	}

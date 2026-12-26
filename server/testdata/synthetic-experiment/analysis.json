@@ -1,5 +1,5 @@
 {
-  "analysis_version": "1.0",
+  "analysis_version": "1.1",
   "availability": "Partial measurements",
   "baselines": {
     "duo-s-01": {
@@ -155,6 +155,7 @@
   ],
   "completed_steps": 2,
   "data_cutoff": "2026-12-20T12:35:00Z",
+  "dataset_id": "b0c4ebe85836ae736f3c9a58e5f1516c6ac6367d8e533f253e151567e5ec3b54",
   "duration_ms": 29000,
   "events": [
     {
@@ -503,16 +504,305 @@
     "Coverage is the union of nominal periods starting at valid samples, clipped to the interval. Counts and unsampled time cannot establish packet loss.",
     "Signed delay is server receipt minus envelope time. Delivery P95 uses nearest rank with at least 20 observations. Device clocks and manual timing add uncertainty.",
     "Recorded warnings retain their original policy. Assessment quality durations cover at most five seconds after each snapshot. Gaps remain unknown.",
+    "Expected counts use the observation duration. Exclusions include adjustment, settling, readings after the deadline and invalid samples within the interval.",
     "Angle error is measured minus confirmed degrees. Equal-step RMSE uses the mean of plateau mean squares. Repeatability uses separate plateau means."
   ],
   "observation_count": 18,
   "outcome": "Not evaluated. The recorded template specifies no acceptance rule.",
+  "presentation": {
+    "actions": [
+      "Experiment started",
+      "Confirmed step · Position 1 · entered 2°",
+      "Finished observation · Position 1 · ended early",
+      "Confirmed step · Position 2 · entered 1°",
+      "Experiment completed · Position 2 · ended early"
+    ],
+    "conditions": [
+      "Position 1",
+      "Position 2",
+      "Position 3",
+      "Position 4",
+      "Position 5",
+      "Position 6",
+      "Position 7"
+    ],
+    "detail": [
+      {
+        "headers": [
+          "Condition",
+          "Duration (s)",
+          "Included",
+          "Expected ≈",
+          "Excluded",
+          "Coverage %",
+          "Availability"
+        ],
+        "rows": [
+          [
+            "duo-s-01 · Position 1",
+            "5.000",
+            "5",
+            "5",
+            "2",
+            "100.0",
+            "—"
+          ],
+          [
+            "iphone6s-01 · Position 1",
+            "5.000",
+            "5",
+            "5",
+            "2",
+            "100.0",
+            "—"
+          ],
+          [
+            "duo-s-01 · Position 2",
+            "1.000",
+            "1",
+            "1",
+            "1",
+            "100.0",
+            "One observation · SD unavailable"
+          ],
+          [
+            "iphone6s-01 · Position 2",
+            "1.000",
+            "1",
+            "1",
+            "1",
+            "100.0",
+            "One observation · SD unavailable"
+          ]
+        ],
+        "title": "Observation intervals"
+      },
+      {
+        "headers": [
+          "Source",
+          "Measure",
+          "Result",
+          "Context"
+        ],
+        "rows": [
+          [
+            "duo-s-01",
+            "Valid motion",
+            "100.0 %",
+            "Received windows"
+          ],
+          [
+            "duo-s-01",
+            "Impact count",
+            "0 events",
+            "Stored counter deltas"
+          ],
+          [
+            "duo-s-01",
+            "Vibration starts",
+            "0 events",
+            "Stored counter deltas"
+          ],
+          [
+            "duo-s-01",
+            "Vibration active",
+            "0.000 s",
+            "Estimated using nominal periods"
+          ],
+          [
+            "iphone6s-01",
+            "Valid motion",
+            "100.0 %",
+            "Received windows"
+          ],
+          [
+            "iphone6s-01",
+            "Impact count",
+            "0 events",
+            "Stored counter deltas"
+          ],
+          [
+            "iphone6s-01",
+            "Vibration starts",
+            "0 events",
+            "Stored counter deltas"
+          ],
+          [
+            "iphone6s-01",
+            "Vibration active",
+            "0.000 s",
+            "Estimated using nominal periods"
+          ]
+        ],
+        "title": "Additional measurements"
+      }
+    ],
+    "notes": [
+      "Pivot distance 300 mm. Only confirmed observation intervals contribute to comparisons.",
+      "Adjustment and 10 s of planned settling are excluded."
+    ],
+    "objective": "Compare each accelerometer’s relative inclination with independent reference positions.",
+    "primary": [
+      {
+        "headers": [
+          "Step",
+          "Confirmed °",
+          "Node",
+          "Samples",
+          "Mean °",
+          "SD °",
+          "Coverage %"
+        ],
+        "rows": [
+          [
+            "1",
+            "2.000",
+            "duo-s-01",
+            "5",
+            "2.000",
+            "0.000",
+            "100.0"
+          ],
+          [
+            "1",
+            "2.000",
+            "iphone6s-01",
+            "5",
+            "2.000",
+            "0.071",
+            "100.0"
+          ],
+          [
+            "2",
+            "1.000",
+            "duo-s-01",
+            "1",
+            "2.000",
+            "—",
+            "100.0"
+          ],
+          [
+            "2",
+            "1.000",
+            "iphone6s-01",
+            "1",
+            "2.000",
+            "—",
+            "100.0"
+          ]
+        ],
+        "title": "Inclination by position"
+      },
+      {
+        "headers": [
+          "Step",
+          "Node",
+          "Bias °",
+          "MAE °",
+          "RMSE °",
+          "Max absolute °"
+        ],
+        "rows": [
+          [
+            "1",
+            "duo-s-01",
+            "0.000",
+            "0.000",
+            "0.000",
+            "0.000"
+          ],
+          [
+            "1",
+            "iphone6s-01",
+            "0.000",
+            "0.040",
+            "0.063",
+            "0.100"
+          ],
+          [
+            "2",
+            "duo-s-01",
+            "1.000",
+            "1.000",
+            "1.000",
+            "1.000"
+          ],
+          [
+            "2",
+            "iphone6s-01",
+            "1.000",
+            "1.000",
+            "1.000",
+            "1.000"
+          ]
+        ],
+        "title": "Inclination error"
+      }
+    ],
+    "response": [
+      {
+        "headers": [
+          "Node",
+          "Weighting",
+          "Count",
+          "Bias °",
+          "MAE °",
+          "RMSE °",
+          "Max absolute °"
+        ],
+        "rows": [
+          [
+            "duo-s-01",
+            "equal steps",
+            "2",
+            "0.500",
+            "0.500",
+            "0.707",
+            "1.000"
+          ],
+          [
+            "duo-s-01",
+            "samples",
+            "6",
+            "0.167",
+            "0.167",
+            "0.408",
+            "1.000"
+          ],
+          [
+            "iphone6s-01",
+            "equal steps",
+            "2",
+            "0.500",
+            "0.520",
+            "0.709",
+            "1.000"
+          ],
+          [
+            "iphone6s-01",
+            "samples",
+            "6",
+            "0.167",
+            "0.200",
+            "0.412",
+            "1.000"
+          ]
+        ],
+        "title": "Aggregate error"
+      }
+    ],
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
   "results": [
     {
       "basis": "step",
       "bias": -7.349676423018536e-14,
       "count": 5,
       "coverage_pct": 100,
+      "excluded": {
+        "adjustment": 1,
+        "settling": 1
+      },
       "field": "Inclination",
       "mad": 0,
       "mae": 7.349676423018536e-14,
@@ -537,6 +827,9 @@
       "bias": 0.9999999999999265,
       "count": 1,
       "coverage_pct": 100,
+      "excluded": {
+        "adjustment": 1
+      },
       "field": "Inclination",
       "mad": 0,
       "mae": 0.9999999999999265,
@@ -606,6 +899,10 @@
       "bias": -1.2433110097020973e-14,
       "count": 5,
       "coverage_pct": 100,
+      "excluded": {
+        "adjustment": 1,
+        "settling": 1
+      },
       "field": "Inclination",
       "mad": 0,
       "mae": 0.040000000000031476,
@@ -630,6 +927,9 @@
       "bias": 0.9999999999999265,
       "count": 1,
       "coverage_pct": 100,
+      "excluded": {
+        "adjustment": 1
+      },
       "field": "Inclination",
       "mad": 0,
       "mae": 0.9999999999999265,

@@ -19,6 +19,35 @@ export async function checkExperiments(page, origin, check) {
   await wait("#expLive", "Stale");
   assert.equal(await page.locator("#expStart select option").count(), 9);
   await check("new-run");
+  await page.getByRole("link", { name: "Synthetic plate response" }).click();
+  await wait("#expResults", "Already wet");
+  await wait("#expResults", "24.999");
+  const primary = page.locator("#expResults table").first();
+  assert.equal(await primary.locator("tbody tr").count(), 6);
+  assert.doesNotMatch(await primary.innerText(), /Angle|Bias|RMSE|SAI|wet = 1/);
+  const link = await page
+    .locator("#expResults a[download]")
+    .last()
+    .getAttribute("href");
+  assert.match(link, /cutoff=.*dataset=.*timezone=/);
+  const markdown = await page.evaluate(
+    async (url) => (await fetch(url)).text(),
+    link,
+  );
+  const zone = await page.evaluate(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
+  assert(markdown.includes(zone));
+  assert.match(markdown, /\+07:00/);
+  assert((await page.locator("#expResults").innerText()).includes(zone));
+  assert.match(markdown, /Action only/);
+  await click("Drying or reset");
+  await wait("#resultPlot output", "Drying or reset");
+  await page.locator("#resultPlot").scrollIntoViewIfNeeded();
+  await check("plate-chart");
+  await primary.scrollIntoViewIfNeeded();
+  await check("plate-results");
+  await page.locator("#expBack").click();
   await page.getByRole("link", { name: "Synthetic angle comparison" }).click();
   await wait("#expResults", "equal steps");
   assert.equal(await page.locator("#expResults a[download]").count(), 4);
@@ -139,4 +168,21 @@ export async function checkExperiments(page, origin, check) {
     .click();
   await click("Abort experiment");
   await wait("#expIntro", "aborted");
+  await page.locator("#expBack").click();
+  await start("EXP-05A");
+  await click("Applied 0 drops");
+  await wait("#expIntro", "Confirmed 0 drops as suggested");
+  await wait("#expPhase", "Settling");
+  await click("Extend by 60 s");
+  await wait("#expList", "Extended by 60 s");
+  await click("Finish step");
+  await wait("#expIntro", "Step 2 of 6");
+  await click("Confirm action");
+  await wait("#expIntro", "Confirmed action");
+  await page
+    .locator("#expControls summary")
+    .filter({ hasText: "Finish or abort" })
+    .click();
+  await click("Abort experiment");
+  await wait("#expReview", "Action only");
 }

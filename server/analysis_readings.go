@@ -123,6 +123,7 @@ type runStream struct {
 	channels         map[string]*channel
 	filter           soilFilter
 	plate            calibration.Plate
+	plateHistory     []plateSample
 	last             map[string]int64
 	soilQuality      map[int]map[string]int
 	paired           []seriesPoint
@@ -175,6 +176,8 @@ func (s *runStream) scan(ctx context.Context, tx *sql.Tx, export *observationsCS
 		if err = rows.Scan(&p.at, &p.seen, &p.tick, &p.session, &p.gateway, &p.mode, &p.seq, &p.stamp, &p.basis, &p.suspect, &p.repeat, &p.impacts, &p.starts, &data); err != nil {
 			return err
 		}
+		fmt.Fprintf(a.inputs, "%q %q %d %d %d %q %q %q %q %q %q %t %t %d %d %d:", r.Node, r.Kind, p.at, p.seen, p.tick, p.session, p.gateway, p.mode, p.seq, p.stamp, p.basis, p.suspect, p.repeat, p.impacts, p.starts, len(data))
+		a.inputs.Write(data)
 		if err = json.Unmarshal(data, &p.data); err != nil {
 			return err
 		}
@@ -227,6 +230,9 @@ func (s *runStream) scan(ctx context.Context, tx *sql.Tx, export *observationsCS
 		}
 		s.events = append(s.events, observedPoint{p.at, p.seen, valid, p.data["vibration_active"] == true, p.impacts, p.starts})
 	}
+	// Failed acquisitions use the envelope time. A later envelope may
+	// contain an older, valid acquisition with a field-specific age.
+	slices.SortStableFunc(s.plateHistory, func(x, y plateSample) int { return cmp.Compare(x.at, y.at) })
 	return rows.Err()
 }
 
@@ -249,9 +255,13 @@ func (s *runStream) add(name, unit string, at int64, v *float64, reason string) 
 		c.broken = false
 	} else {
 		c.broken = true
-		if phase != "observation" {
-			step = 0
-		}
+	}
+	// Count each retained acquisition once. A valid point outside the
+	// measurement window still contributes to the response trace.
+	if step > 0 && phase != "observation" {
+		reason = phase
+	}
+	if reason != "" {
 		if c.excluded[step] == nil {
 			c.excluded[step] = map[string]int{}
 		}
@@ -429,6 +439,12 @@ func (s *runStream) environment(p rawRecord, base string, export *observationsCS
 				invalid = "unclassified"
 			}
 			s.add("Plate", "wet", at, wet, invalid)
+			if (s.a.Run.Template == "EXP-05A" || s.a.Run.Template == "EXP-06") && base == "" && q != "cached" {
+				if state == "" {
+					state = "Unknown"
+				}
+				s.plateHistory = append(s.plateHistory, plateSample{at, state, p.session, p.gateway})
+			}
 		}
 		s.add(name, unit, at, raw, q)
 		if export != nil && p.at >= s.a.from {

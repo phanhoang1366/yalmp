@@ -92,7 +92,7 @@ func TestExperimentTemplates(t *testing.T) {
 			t.Fatal("start retry", again, err)
 		}
 		x := runRead(t, a, out.ID)
-		if x.Plan.Version != 1 || x.Status != "running" || len(x.Context.Participants) != 2 || x.Context.Participants[0].Soil == nil {
+		if x.Plan.Version != p.Version || x.Status != "running" || len(x.Context.Participants) != 2 || x.Context.Participants[0].Soil == nil {
 			t.Fatal(x)
 		}
 		if p.ID == "EXP-01" && x.Steps[0].ObserveUntil != saiTime+1800000 {

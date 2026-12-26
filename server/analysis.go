@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"math"
 	"slices"
 	"sort"
@@ -13,7 +15,7 @@ import (
 	"time"
 )
 
-const analysisVersion = "1.0"
+const analysisVersion = "1.1"
 const (
 	maxAnalysisRows = 360000
 	maxStreamRows   = 150000
@@ -56,6 +58,10 @@ type intervalRecord struct {
 	Detail string `json:"detail"`
 }
 type analysis struct {
+	Plate                []plateResponse `json:"plate_responses,omitempty"`
+	View                 reportView      `json:"presentation"`
+	Dataset              string          `json:"dataset_id"`
+	inputs               hash.Hash
 	Schema               int                   `json:"schema_version"`
 	Version              string                `json:"analysis_version"`
 	Generated            time.Time             `json:"generated_at"`
@@ -135,7 +141,8 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 	if x.Ended == nil {
 		return nil, errRunning
 	}
-	a := &analysis{Schema: 1, Version: analysisVersion, Cutoff: time.UnixMilli(cut).UTC(), Run: x, Duration: *x.Ended - x.Started, from: x.Started, to: *x.Ended, configStop: *x.Ended,
+	generated := time.Now().UTC()
+	a := &analysis{inputs: sha256.New(), Schema: 1, Version: analysisVersion, Cutoff: time.UnixMilli(cut).UTC(), Run: x, Duration: *x.Ended - x.Started, from: x.Started, to: *x.Ended, configStop: *x.Ended,
 		Outcome: "Not evaluated. The recorded template specifies no acceptance rule.",
 		Methods: []string{
 			"Statistics use original eligible observations. Sample SD requires two values. Percentiles interpolate at (n − 1)p. MAD is the median absolute deviation from the median.",
@@ -156,6 +163,9 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 	}
 	if x.Status == "aborted" || a.Completed < len(x.Steps) {
 		a.note("Incomplete procedure. Only recorded intervals contribute.")
+	}
+	if len(x.Steps) > 1 {
+		a.Methods = append(a.Methods, "Expected counts use the observation duration. Exclusions include adjustment, settling, readings after the deadline and invalid samples within the interval.")
 	}
 	if x.Template == "EXP-01" {
 		a.to = x.Steps[0].ObserveUntil
@@ -214,7 +224,7 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 		return nil, err
 	}
 	if export != nil {
-		export.start(a)
+		export.start(a, generated)
 	}
 	anyValid := false
 	for _, n := range x.Context.Participants {
@@ -265,7 +275,17 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 	a.finishTrials()
 	sort.SliceStable(a.Intervals, func(i, j int) bool { return a.Intervals[i].From < a.Intervals[j].From })
 	a.note("Live eligibility per reading, receipt-to-commit delay and uninterrupted candidate histories were not archived.")
-	a.Generated = time.Now().UTC()
+	// Cover both the input stream (including filter history) and archived
+	// decisions, references and derived results. Rendering time and locale
+	// are deliberately outside the identity.
+	if err := json.NewEncoder(a.inputs).Encode(a); err != nil {
+		return nil, err
+	}
+	a.Dataset = fmt.Sprintf("%x", a.inputs.Sum(nil))
+	a.inputs = nil
+	a.Generated = generated
+	a.present(a.Run.Context.Zone)
+
 	return a, nil
 }
 
@@ -472,6 +492,9 @@ func (a *analysis) loadWarnings(ctx context.Context, tx *sql.Tx) error {
 	}
 	if a.Run.Template == "EXP-04" || a.Run.Template == "EXP-05A" || a.Run.Template == "EXP-06" {
 		for _, key := range []string{"D", "R"} {
+			if key == "D" && a.Run.Template == "EXP-05A" || key == "R" && a.Run.Template == "EXP-04" {
+				continue
+			}
 			var vals []float64
 			for _, e := range w.Decisions {
 				if v, ok := e.Components[key]; ok {
@@ -482,7 +505,9 @@ func (a *analysis) loadWarnings(ctx context.Context, tx *sql.Tx) error {
 				a.metric("", 0, "Peak "+key+" at transitions", "points", describe(vals).Max, "Only recorded transition snapshots")
 			}
 		}
-		a.note("Feature contributions are available only at confirmed decisions. Continuous contribution peaks and exact trend settling times are unknown.")
+		if a.Run.Template != "EXP-05A" {
+			a.note("Feature contributions are available only at confirmed decisions. Continuous contribution peaks and exact trend settling times are unknown.")
+		}
 	}
 	return nil
 }

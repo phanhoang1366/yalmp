@@ -17,7 +17,12 @@ export type Plan = {
   actions?: string[];
   steps?: Target[];
 };
-type Reference = { value?: number; unit?: string; angle_deg?: number };
+type Reference = {
+  applied_target?: boolean;
+  value?: number;
+  unit?: string;
+  angle_deg?: number;
+};
 type Step = Reference & {
   started_at?: number;
   confirmed_at?: number;
@@ -134,19 +139,27 @@ export function configure(p: Plan) {
         'min="0.000001" step="any"',
       ),
     );
-  if (p.id === "EXP-02")
+  if (["EXP-02", "EXP-05A", "EXP-05B"].includes(p.id)) {
+    const environmental = p.id !== "EXP-02";
+    const [settle, observe] =
+      p.id === "EXP-05A" ? [15, 60] : p.id === "EXP-05B" ? [60, 120] : [10, 50];
     fields.push(
       numeric(
         "settle_s",
         "Settle (s)",
-        'min="0" max="3600" value="10" required',
+        `min="0" max="3600" value="${settle}" required`,
       ),
       numeric(
         "observe_s",
         "Observe (s)",
-        'min="1" max="604800" value="50" required',
+        `min="1" max="604800" value="${observe}" required`,
       ),
     );
+    if (environmental)
+      fields.push(
+        "<small>Set settling to 0 to start immediately. These suggested times do not guarantee stability.</small>",
+      );
+  }
   if (p.id === "EXP-05B")
     fields.push(
       numeric(
@@ -166,13 +179,21 @@ export function configure(p: Plan) {
 }
 
 const quantity = (value?: number, unit?: string) =>
-  value == null ? "—" : unit === "deg" ? value + "°" : value + " " + esc(unit);
+  value == null
+    ? "—"
+    : unit === "deg"
+      ? value + "°"
+      : value + " " + (value === 1 && unit === "drops" ? "drop" : esc(unit));
 function target(p: Target) {
-  return p.target == null ? esc(p.label) : quantity(p.target, p.unit);
+  return p.target == null
+    ? esc(p.label)
+    : (p.unit === "drops" ? esc(p.label) + " · " : "") +
+        quantity(p.target, p.unit);
 }
 function reference(r: Reference) {
   return (
     quantity(r.value, r.unit) +
+    (r.applied_target ? " as suggested" : "") +
     (r.angle_deg != null && r.unit === "mm"
       ? " (" + fixed(r.angle_deg, 3) + "°)"
       : "")
@@ -210,6 +231,13 @@ export function tick(r: Run, now: number) {
   if (!phase || !s?.observe_from) return;
   const remaining = (end: number) =>
     duration(Math.ceil((end - now) / 1000)) + " remaining";
+  const extend = document.querySelector<HTMLButtonElement>(
+    "#expControls [data-action=extend]",
+  );
+  if (extend && s.observe_until)
+    extend.disabled =
+      now >= s.observe_until ||
+      s.observe_until - s.observe_from + 60000 > 604800000;
   phase.textContent =
     now < s.observe_from
       ? "Settling · " + remaining(s.observe_from)
@@ -229,16 +257,22 @@ function stepForm(r: Run) {
         "advance",
         isBoard(r.template) ? "Leave position" : "Finish step",
         true,
-      ) + "<small>This closes the observation, even if time remains.</small>"
+      ) +
+      (s.observe_until && ["EXP-05A", "EXP-05B"].includes(r.template)
+        ? button("extend", "Extend by 60 s")
+        : "") +
+      "<small>This closes the observation, even if time remains.</small>"
     );
   const board = isBoard(r.template),
     drops = r.template === "EXP-05A";
+  const suggested = drops ? r.plan.steps?.[r.current - 1].target : undefined;
   return `<form id="expConfirm" data-step="${r.current}">
  <div class="expFields">${numeric("value", board ? "Measured reference" : drops ? "Droplets (optional)" : "Cumulative water (mL)", 'min="0" ' + (drops ? 'step="1" max="100000"' : 'step="any" required'))}
  ${board ? '<label>Reference unit<select name="unit"><option value="deg">Angle (°)</option><option value="mm">Height (mm)</option></select></label>' : `<input type="hidden" name="unit" value="${drops ? "drops" : "mL"}">`}</div>
  ${board ? `<small>Measure vertically from horizontal, ${r.parameters.length_mm} mm along the board from its pivot.</small><output id="expGeometry"></output>` : ""}
+ ${drops ? "<small>Leave the count blank to record the action only. Use the suggested quantity only if you applied it.</small>" : ""}
  <label>Step note (optional)<input name="notes" maxlength="1000"></label>
- <div class="expButtons"><button class="primary">${board ? "Confirm position" : "Confirm action"}</button>${button("skip", "Skip step")}</div></form>`;
+ <div class="expButtons"><button class="primary">${board ? "Confirm position" : "Confirm action"}</button>${suggested != null ? `<button name="applied" value="${suggested}">Applied ${quantity(suggested, "drops")}</button>` : ""}${button("skip", "Skip step")}</div></form>`;
 }
 export function geometry(r: Run) {
   const form = document.getElementById("expConfirm") as HTMLFormElement | null;
@@ -291,7 +325,10 @@ export function review(d: Detail) {
     target(r.plan.steps![i]),
     s.status ?? (s.started_at ? "In progress" : "Not started"),
     s.confirmed_at
-      ? reference(s) + "<small>" + stamp(s.confirmed_at) + "</small>"
+      ? (s.value == null ? "Action only" : reference(s)) +
+        "<small>" +
+        stamp(s.confirmed_at) +
+        "</small>"
       : "—",
     s.observe_from
       ? stamp(s.observe_from) +
@@ -342,6 +379,7 @@ export function timeline(d: Detail, before: number) {
   const labels: Record<string, string> = {
     start: "Experiment started",
     confirm: "Confirmed",
+    extend: "Extended by 60 s",
     advance: "Step finished",
     skip: "Step skipped",
     disturbance_start: "Disturbance started",
@@ -358,10 +396,15 @@ export function timeline(d: Detail, before: number) {
       d.events.map((e) => [
         esc(clock.stamp(e.at)),
         esc(e.label || labels[e.type]) +
+          (e.step &&
+          d.experiment.template === "EXP-05A" &&
+          ["advance", "confirm", "skip", "extend"].includes(e.type)
+            ? " · " + esc(d.experiment.plan.steps![e.step - 1].label)
+            : "") +
           (e.step || e.node
             ? `<small>${[e.step ? "Step " + e.step : "", e.node].filter(Boolean).map(esc).join(" · ")}</small>`
             : ""),
-        reference(e),
+        e.type === "confirm" && e.value == null ? "Action only" : reference(e),
         `<span class="expNotes">${esc(e.notes ?? "")}</span>`,
       ]),
       "No events in this page.",

@@ -8,6 +8,7 @@ import (
 )
 
 type trial struct {
+	Partial      *float64     `json:"max_partial"`
 	Revision     int          `json:"revision"`
 	Label        string       `json:"label"`
 	Target       string       `json:"target,omitempty"`
@@ -29,6 +30,8 @@ type trial struct {
 	next         int64
 }
 type trialMatch struct {
+	Rain        *float64 `json:"last_rain_adc"`
+	Soil        *float64 `json:"last_soil_adc"`
 	Node        string   `json:"node"`
 	Stream      string   `json:"stream"`
 	Valid       int      `json:"valid"`
@@ -179,6 +182,9 @@ func (a *analysis) buildTrials() error {
 				continue
 			}
 			t.Samples++
+			if p.SAI == nil && p.Coverage > 0 && (t.Partial == nil || *t.Partial < p.Observed) {
+				t.Partial = numeric(p.Observed)
+			}
 			if p.SAI != nil && (t.MaxSAI == nil || *p.SAI > *t.MaxSAI) {
 				t.MaxSAI = p.SAI
 			}
@@ -282,6 +288,12 @@ func (s *runStream) matchTrials() {
 				}
 				return nil
 			}
+			if p := points("Rain"); len(p) > 0 {
+				m.Rain = numeric(p[len(p)-1].Value)
+			}
+			if p := points("Soil filtered"); len(p) > 0 {
+				m.Soil = numeric(p[len(p)-1].Value)
+			}
 			m.Peak = describe(valuesOf(points("Peak"))).Max
 			m.RMS = describe(valuesOf(points("RMS"))).Mean
 			angles := points("Inclination")
@@ -307,18 +319,25 @@ func (s *runStream) matchTrials() {
 					}
 				}
 			}
-			if t.Label == "Wet rain plate" {
-				for _, p := range points("Plate") {
-					if p.Value == 1 && p.At > t.At {
-						dt := p.At - t.At
-						m.ResponseMS = &dt
-						m.Note = "First observed wet classification"
-						break
+			if t.Label == "Wet rain plate" && r.Kind == "ENV" {
+				plate := s.plateWindow(t.At, t.Until)
+				if plate.Wet != nil {
+					m.Note = "First wet observation · preceding state unknown"
+					m.ResponseMS = plate.Wet
+					if plate.Before == "Wet" && plate.Initial == "Wet" {
+						m.Note = "Already wet before marker"
+						m.ResponseMS = nil
+					} else if *plate.Wet == 0 {
+						m.Note = "Wet at marker time"
+						m.ResponseMS = nil
+					} else if len(plate.Changes) > 0 && plate.Changes[0].To == "Wet" && plate.Changes[0].SinceAction == *plate.Wet {
+						m.Note = "First wet reading after dry reading"
 					}
 				}
 			}
 			if lo > 0 && t.At-s.events[lo-1].at <= r.Period && s.events[lo-1].impacts+s.events[lo-1].starts > 0 {
 				m.Note = "Event also observed just before marker · ambiguous"
+				m.ResponseMS = nil
 			}
 		}
 		if m.Valid == 0 {

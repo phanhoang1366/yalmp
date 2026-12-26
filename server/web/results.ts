@@ -88,7 +88,19 @@ type Trial = {
       }[]
     | null;
 };
+type ReportTable = { title: string; headers: string[]; rows: string[][] };
 type Analysis = {
+  dataset_id: string;
+  presentation: {
+    objective: string;
+    timezone: string;
+    conditions?: string[];
+    actions: string[];
+    notes?: string[];
+    primary: ReportTable[] | null;
+    response?: ReportTable[];
+    detail?: ReportTable[];
+  };
   analysis_version: string;
   generated_at: string;
   data_cutoff: string;
@@ -171,7 +183,10 @@ async function load(id: number) {
     '<div class="expTitle"><h2>Results</h2><button type="button">Cancel</button></div><p role="status">Analyzing recorded measurements…</p>';
   main.querySelector("button")!.onclick = () => request.abort();
   try {
-    const result = await fetch(url, { signal: request.signal });
+    const result = await fetch(
+      url + "?timezone=" + encodeURIComponent(siteClock().zone),
+      { signal: request.signal },
+    );
     if (!result.ok)
       throw Error(
         [422, 429, 503].includes(result.status)
@@ -190,21 +205,33 @@ async function load(id: number) {
 }
 function render(a: Analysis, url: string) {
   const run = a.experiment,
-    clock = siteClock(run.context.timezone),
+    clock = siteClock(a.presentation.timezone),
     w = a.warnings,
     rows = a.results ?? [];
   const stamp = (t: number) => esc(clock.stamp(t));
   const groups = rows.filter(
     (r) => r.basis === "equal steps" || r.basis === "samples",
   );
-  const measurements = rows.filter(
-    (r) =>
-      r.basis === "step" ||
-      r.basis === "run" ||
-      r.basis === "repeat means" ||
-      r.basis === "recorded",
-  );
-  const errors = groups.length > 0;
+  const view = a.presentation;
+  const renderTables = (tables?: ReportTable[] | null) =>
+    (tables ?? [])
+      .map(
+        (t) =>
+          "<h3>" +
+          esc(t.title) +
+          "</h3>" +
+          table(
+            t.headers.map(esc),
+            t.rows.map((r) => r.map(esc)),
+            "",
+          ),
+      )
+      .join("");
+  const query = new URLSearchParams({
+    cutoff: a.data_cutoff,
+    dataset: a.dataset_id,
+    timezone: clock.zone,
+  }).toString();
   const label = (r: Row) =>
     esc(r.node || "Site") +
     small(
@@ -215,47 +242,6 @@ function render(a: Analysis, url: string) {
         ")" +
         (r.basis === "repeat means" ? " · repeats" : ""),
     );
-  const ref = (r: Row) =>
-    r.reference == null
-      ? "—"
-      : num(r.reference) + " " + esc(r.reference_unit ?? "");
-  const compare = table(
-    ["Node", "Weighting", "n", "Bias °", "MAE °", "RMSE °", "Max |error| °"],
-    groups.map((r) => [
-      esc(r.node),
-      r.basis,
-      String(r.count),
-      num(r.bias),
-      num(r.mae),
-      num(r.rmse),
-      num(r.max_abs_error),
-    ]),
-    "",
-  );
-  const step = measurements.some((r) => r.reference != null);
-  const summary = table(
-    [
-      "Measurement",
-      ...(step ? ["Confirmed"] : []),
-      "n",
-      "Mean",
-      "SD",
-      ...(errors ? ["Bias °", "MAE °", "RMSE °"] : ["Median", "Maximum"]),
-      "Coverage",
-    ],
-    measurements.map((r) => [
-      label(r),
-      ...(step ? [ref(r)] : []),
-      String(r.count) + small(esc(r.reason ?? "")),
-      num(r.mean),
-      num(r.sd),
-      ...(errors
-        ? [num(r.bias), num(r.mae), num(r.rmse)]
-        : [num(r.median), num(r.max)]),
-      r.coverage_pct == null ? "—" : num(r.coverage_pct, 1) + "%",
-    ]),
-    "",
-  );
   const detailed = table(
     [
       "Measurement",
@@ -279,16 +265,6 @@ function render(a: Analysis, url: string) {
         num(r.mad),
         pairs(r.excluded) || "—",
       ]),
-    "",
-  );
-  const indicators = table(
-    ["Node", "Measure", "Result", "Context"],
-    (a.indicators ?? []).map((m) => [
-      esc(m.node || "Site") + small(m.step ? "Step " + m.step : ""),
-      esc(m.name),
-      num(m.value) + " " + esc(m.unit),
-      esc(m.note ?? ""),
-    ]),
     "",
   );
   const delivery = table(
@@ -379,17 +355,15 @@ function render(a: Analysis, url: string) {
           esc(clock.time(t.at)) +
           " · " +
           sec(t.until - t.at),
-        `<p>${esc(t.note)} ${esc(t.state_before)} → ${esc(t.state_during)} ${t.state_after ? " → " + esc(t.state_after) : ""} · ${t.escalations} escalations · ${t.recoveries} recoveries · ${t.samples} assessment samples · peak SAI ${num(t.max_sai)}</p><p>First transition ${sec(t.transition_ms)}${fault ? " · first non-good assessment " + sec(t.degraded_ms) + " · good assessment after restore " + sec(t.assessment_recovery_ms) : ""}</p>${pairs}`,
+        `<p>${esc(t.note)} ${esc(t.state_before)} → ${esc(t.state_during)} ${t.state_after ? " → " + esc(t.state_after) : ""} · ${t.escalations} escalations · ${t.recoveries} recoveries · ${t.samples} assessment samples · peak SAI ${num(t.max_sai)}</p><p>First transition ${sec(t.transition_ms)}${fault ? " · first impaired assessment " + sec(t.degraded_ms) + " · good assessment after restore " + sec(t.assessment_recovery_ms) : ""}</p>${pairs}`,
       );
     })
     .join("");
   const timeline = [
-    ...a.events.map((e) => ({
+    ...a.events.map((e, i) => ({
       at: e.at,
-      kind: e.type,
-      label: [e.node, e.label, e.value, e.unit, e.notes]
-        .filter((x) => x != null)
-        .join(" "),
+      kind: "Operator",
+      label: view.actions[i],
     })),
     ...(w.decisions ?? []).map((d) => ({
       at: d.at,
@@ -452,22 +426,28 @@ function render(a: Analysis, url: string) {
     ["report.md", "Markdown report"],
   ];
   return `<div class="expTitle"><h2>Results</h2><button type="button">Recalculate</button></div>
- <p>${a.availability} · ${a.observation_count} readings · ${esc(clock.zone)}</p>
- <small>Data cutoff ${stamp(Date.parse(a.data_cutoff))} · Version ${esc(a.analysis_version)}</small>
- <div class="expButtons">${files.map(([v, l]) => `<a href="${url}?format=${v}" download>${l}</a>`).join("")}</div>
+ <p>${esc(view.objective)}</p>
+ ${renderTables(view.primary) || "<p>Insufficient observations for this procedure.</p>"}
+ ${(view.notes ?? []).map((note) => "<small>" + esc(note) + "</small>").join("")}
+ ${a.charts?.length ? '<div id="resultPlot"></div>' : ""}
+ ${renderTables(view.response)}
+ <div class="expButtons">${files.map(([v, l]) => `<a href="${url}?format=${v}&amp;${esc(query)}" download>${l}</a>`).join("")}</div>
+ <small>${esc(a.availability)} · ${a.observation_count} stored readings · ${esc(clock.zone)} · cutoff ${stamp(Date.parse(a.data_cutoff))}</small>
  ${a.limitations
-   .filter((s) => /Incomplete|change|expire|disturbance|No assessment/.test(s))
+   .filter((s) =>
+     /Incomplete|change|expire|disturbance|No assessment|unsupported|No .*measurements/.test(
+       s,
+     ),
+   )
    .map((s) => `<p class="warn">${esc(s)}</p>`)
    .join("")}
- ${compare}${a.charts?.length ? '<div id="resultPlot"></div>' : ""}
- ${summary}${trial ? "<h3>Action windows</h3>" + trial : ""}${indicators}
- <h3>Recorded warnings</h3>
- <p>${w.transitions} confirmed transitions · highest state ${esc(w.highest)}<br>${pairs(w.state_ms, 1000, " s")}</p>
- <small>Assessment quality · ${pairs(w.quality_ms, 1000, " s")}</small>
+ ${trial ? fold("Action windows", trial) : ""}
+ ${fold("Observation intervals and additional statistics", renderTables(view.detail?.filter((t) => t.title !== "Site assessment")))}
+ ${fold("Site assessment and warnings", `<p>${w.transitions} confirmed transitions · highest state ${esc(w.highest)}<br>${pairs(w.state_ms, 1000, " s")}</p><small>Assessment quality · ${pairs(w.quality_ms, 1000, " s")}</small>` + renderTables(view.detail?.filter((t) => t.title === "Site assessment")))}
  ${fold("Actions, warning decisions and gaps", timeTable)}
  ${fold("Delivery and completeness", delivery)}
  ${fold("Distribution and exclusions", detailed)}
- ${fold("Methods and limitations", `<p>Generated ${stamp(Date.parse(a.generated_at))}. Each download reads a fresh snapshot. Later arrivals can change the results.</p>${[...a.methods, ...a.limitations, a.outcome].map((s) => "<p>" + esc(s) + "</p>").join("")}`)}
+ ${fold("Methods and limitations", `<p>Generated ${stamp(Date.parse(a.generated_at))}. Analysis ${esc(a.analysis_version)} · Data ID ${esc(a.dataset_id)}. Downloads use this cutoff. Recalculate to include late arrivals.</p>${[...a.methods, ...a.limitations, a.outcome].map((s) => "<p>" + esc(s) + "</p>").join("")}`)}
  `;
 }
 
@@ -481,7 +461,7 @@ function setupPlot(a: Analysis) {
   if (!a.charts?.length) return;
   const run = a.experiment,
     box = el("resultPlot"),
-    clock = siteClock(run.context.timezone);
+    clock = siteClock(a.presentation.timezone);
   const plots: Plot[] = [];
   const add = (label: string, fields: string[], reference = false) => {
     const lines = a.charts!.filter((l) => fields.includes(l.field));
@@ -542,6 +522,7 @@ function setupPlot(a: Analysis) {
     host = box.querySelector<HTMLElement>(".plot")!;
   const draw = () => {
     const { lines, reference, horizontal } = plots[select.selectedIndex];
+    const availability = lines[0].unit === "valid";
     const width = Math.max(280, host.clientWidth),
       left = 54,
       right = width - 10;
@@ -562,6 +543,30 @@ function setupPlot(a: Analysis) {
       ? []
       : (a.warnings.decisions ?? []).filter((d) => d.kind === "transition");
     const times = new Set<number>([...markers, ...decisions].map((e) => e.at));
+    const boundaries = new Map<number, string[]>();
+    const record = (at: number, text: string) => {
+      times.add(at);
+      boundaries.set(at, [...(boundaries.get(at) ?? []), text]);
+    };
+    if (!horizontal)
+      (run.steps ?? []).forEach((step, i) => {
+        const label = a.presentation.conditions?.[i] ?? "Step " + (i + 1);
+        if (
+          step.confirmed_at &&
+          step.observe_from &&
+          step.observe_from > step.confirmed_at
+        )
+          record(step.confirmed_at, label + " · settling begins");
+        if (step.observe_from && step.observe_until) {
+          if (step.observe_from === step.observe_until)
+            record(step.observe_from, label + " · no observation time");
+          else {
+            record(step.observe_from, label + " · observation begins");
+            record(step.observe_until, label + " · observation ends");
+          }
+        }
+      });
+
     let low = Infinity,
       high = -Infinity;
     for (const p of lines)
@@ -599,12 +604,6 @@ function setupPlot(a: Analysis) {
           step.observe_from > step.confirmed_at
         )
           shade(step.confirmed_at, step.observe_from);
-        if (step.observe_from && step.observe_until) {
-          for (const at of [step.observe_from, step.observe_until])
-            svg.push(
-              `<line x1="${x(at)}" x2="${x(at)}" y1="10" y2="158" stroke-dasharray="2 3"/>`,
-            );
-        }
       }
       if (run.template === "EXP-07")
         for (const t of a.trials ?? []) shade(t.at, t.until);
@@ -621,9 +620,10 @@ function setupPlot(a: Analysis) {
       }
     }
     for (let i = 0; i <= 4; i++) {
+      if (availability && i !== 2) continue;
       const val = low + ((high - low) * i) / 4;
       svg.push(
-        `<line x1="${left}" x2="${right}" y1="${y(val)}" y2="${y(val)}"/><text x="${left - 4}" y="${y(val) + 4}" text-anchor="end">${Number(fixed(val, 3))}</text>`,
+        `<line x1="${left}" x2="${right}" y1="${y(val)}" y2="${y(val)}"/><text x="${left - 4}" y="${y(val) + 4}" text-anchor="end">${availability ? "Valid" : Number(fixed(val, 3))}</text>`,
       );
     }
     const ticks = width < 490 ? 1 : 4;
@@ -634,11 +634,22 @@ function setupPlot(a: Analysis) {
         `<text x="${x(at)}" y="192" text-anchor="${i === 0 ? "start" : i === ticks ? "end" : "middle"}">${horizontal ? num(at, 2) : esc(format.format(at))}</text>`,
       );
     }
-    for (const m of markers)
+    if (!horizontal) {
+      const actionTimes = new Set(markers.map((m) => m.at));
+      for (const t of boundaries.keys())
+        if (!actionTimes.has(t))
+          svg.push(
+            `<line x1="${x(t)}" x2="${x(t)}" y1="10" y2="158" stroke-dasharray="2 3"/>`,
+          );
+    }
+    for (const at of new Set(markers.map((m) => m.at)))
       svg.push(
-        `<path d="M${x(m.at)} 8v150" stroke="var(--muted)" stroke-dasharray="3 4" opacity=".65"/>`,
+        `<path d="M${x(at)} 8v150" stroke="var(--muted)" stroke-dasharray="3 4" opacity=".65"/>`,
       );
-    if (markers.length) legend.push("Vertical marks · actions");
+    if (markers.length) legend.push("Dashed · actions");
+    if (boundaries.size) legend.push("Dotted · observation limits");
+    if (!horizontal && run.parameters.settle_s)
+      legend.push("Shading · settling");
     if (refs.length) legend.push("Dashed · confirmed angle");
     for (const s of refs) {
       const v = y(s.angle_deg!);
@@ -653,11 +664,9 @@ function setupPlot(a: Analysis) {
       inspection.set(at, d);
     };
     for (const m of markers)
-      remember(
-        m.at,
-        m.label ||
-          m.type + (m.value == null ? "" : " " + m.value + " " + m.unit),
-      );
+      remember(m.at, a.presentation.actions[m.revision - 1] ?? m.type);
+    for (const [at, labels] of boundaries)
+      for (const text of labels) remember(at, text);
     for (const d of decisions)
       remember(d.at, d.previous_state + " → " + d.state);
     for (const [i, l] of lines.entries()) {
@@ -686,14 +695,20 @@ function setupPlot(a: Analysis) {
           path.push(
             (p.break ? "M" : "L") + px + " " + py + (p.break ? "h0.15" : ""),
           );
-        remember(p.at, label + " " + num(p.value) + " " + l.unit);
+        remember(
+          p.at,
+          label +
+            (availability
+              ? " · valid observation"
+              : " " + num(p.value) + " " + l.unit),
+        );
       }
       if (!horizontal)
         svg.push(
           `<path class="${color}" fill="none" stroke-width="2" stroke-linecap="round" stroke-dasharray="${dash ? "4 3" : "none"}" d="${path.join("")}"/>`,
         );
     }
-    host.innerHTML = `<div class="legend">${esc(lines[0].unit)} · ${horizontal ? "Reference (" + horizontal + ")" : esc(clock.zone)} · ${legend.join(" · ")}</div>
+    host.innerHTML = `<div class="legend">${availability ? "Valid readings" : esc(lines[0].unit)} · ${horizontal ? "Reference (" + horizontal + ")" : esc(clock.zone)} · ${legend.join(" · ")}</div>
  <svg viewBox="0 0 ${width} 202" aria-hidden="true">${svg.join("")}<line class="cursor" y1="6" y2="173"/></svg>
  <input type="range" aria-label="Inspect measurements" min="0" max="${sorted.length - 1}" value="0"><output></output>`;
     const slider = host.querySelector("input")!,
@@ -721,6 +736,19 @@ function setupPlot(a: Analysis) {
       show(best);
     };
     plot.onpointerdown = plot.onpointermove = inspect;
+    if (!horizontal && run.steps?.some((s) => s.confirmed_at)) {
+      const jumps = document.createElement("div");
+      jumps.className = "expButtons";
+      run.steps.forEach((s, i) => {
+        if (!s.confirmed_at) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = a.presentation.conditions?.[i] ?? "Step " + (i + 1);
+        b.onclick = () => show(sorted.indexOf(s.confirmed_at!));
+        jumps.append(b);
+      });
+      host.prepend(jumps);
+    }
     show(0);
   };
   select.onchange = draw;
