@@ -112,9 +112,9 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 
 | Path | Result |
 |---|---|
-| `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue and database bytes |
+| `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue, database bytes and [rolling MOT and ENV delivery timing](timing.md#telemetry-delivery) |
 | `sites` | Site inventory, availability summaries, individual [assessment measurements](assessment.md) and [experimental scores](sai.md) |
-| `warnings` | Last completed shadow evaluation by site, support, evidence, candidate progress and blocking reasons |
+| `warnings` | Last completed shadow evaluation by site, support, evidence, candidate progress and [current recovery checks](warnings.md#current-recovery-checks) |
 | `warnings/history?site=ID` | Newest confirmed transitions with policy snapshots. Use `kind=all` for quality and configuration events, `limit=1..100` and `before=ID` to page |
 | `warnings/timeline?site=ID&from=MS&to=MS` | Recorded assessment samples and confirmed state intervals, up to 24 hours. See the [tuple format and limits](warning-dashboard.md#api-and-resource-limits). |
 | `nodes/{id}/maintenance` | Current interval or null. See [maintenance](maintenance.md) for optional authorized PUT and DELETE requests. |

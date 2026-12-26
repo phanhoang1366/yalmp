@@ -1,5 +1,29 @@
 # Interpreting freshness and phone diagnostics
 
+## Telemetry delivery
+
+Open **System → Telemetry delivery** for the rolling table or **Node details → Diagnostics → Telemetry delivery** for recent receipts. The same data appears in `GET /api/v1/system` under `delivery`. Times are UTC epoch milliseconds. Both builds collect it in memory without extra SQLite writes. No deployment, publisher or broker setting enables it separately.
+
+**Apparent delivery delay** is the signed difference between the collector's MQTT callback time, captured before decoding and queueing, and the original publisher timestamp. For gateway envelopes this is `received_at` at the serial poll. For direct MOT and ENV this is `measured_at`. It includes clock differences, buffering, scheduling and transport. The paths start at different points in acquisition. These numbers alone cannot establish clock health, network latency, replay or delivery completeness.
+
+* `from` through `at` covers the last five minutes of collector receipts or the shorter period since startup. The snapshot is shared for up to one second. Each node and stream has room for 512 events. The least recently seen stream is evicted above 128 streams. A stream's `truncated` flag identifies samples lost to its cap within the window. The report flag identifies stream eviction. Restart clears all timing statistics.
+* `count` covers committed, distinct, timestamped observations, including old arrivals and sensor failures. The median averages the middle pair for even counts. P95 uses the nearest rank (round 0.95 × count up) and stays null below 20 observations. Empty statistics are null. `last_received_at`, `latest_ms` and `latest_receipt_to_commit_ms` describe the same counted observation. Receipt to commit includes decoding, queueing, batching, SQLite and retries. An outstanding batch only appears after success.
+* Identity duplicates, repeated captures and invalid timestamps are separate counters outside that denominator. Invalid timestamps include missing or malformed stamps on identifiable envelopes reaching timestamp validation and pre-2000 dates. Other malformed, expired or conflicting packets remain in the existing collector counters. `out_of_order` counts older extended acquisition ticks within a session. `suspect_clock` counts other clock inconsistencies flagged by storage. These counts can overlap timing statistics. The evaluator also checks ordering by measurement time and insertion order.
+* `late` means delay strictly above `limit_ms`. MOT uses the scoring profile's `max_motion_delay_ms` (default 2,000). ENV uses the node's configured interval (default 5,000). `future` means the source stamp is more than 5,000 ms ahead, even if storage used receipt time for display. `timing_eligible_pct` and `last_eligible_receipt_at` only apply these two bounds. A future observation inside tolerance still has to reach its source time. ENV channel ages can push individual captures over the delay limit.
+
+### Diagnose an intermittently missing gateway
+
+Compare these read-only responses while the problem is visible. They omit coordinates and payloads.
+
+```sh
+curl -fsS http://127.0.0.1:8080/api/v1/system | jq -c '{mqtt,queue,write_retrying,delivery:(.delivery | .streams |= map(select(.node=="duo-s-01")))}'
+curl -fsS http://127.0.0.1:8080/api/v1/warnings | jq -c '.sites[] | {site,at,duo:[.assessment.nodes[]? | select(.node=="duo-s-01") | {connectivity,features:(.features | {T,D,V})}]}'
+```
+
+1. Check the interval, sample count, timing limits and signed range. High apparent delay with short receipt-to-commit times points to the path up to the callback. Check the clocks independently and compare gateway outbox age, pending records and flush cadence. A backlog can remain visible for the whole window after a restart.
+2. Long receipt-to-commit times warrant checking collector queue depth, retries and database contention. A timely packet committed after an evaluation can still miss that evaluation.
+3. Check the actual feature quality. A 79% inclination window fails the default 80% observation coverage requirement even with zero late packets. `short_receipt_span` means the arrivals were too tightly grouped. Baseline, stationarity, maintenance, sensor validity and observation age have their own checks. Changing the delivery limit cannot resolve these other failures.
+
 ## Why a healthy pressure stream could look stale
 
 The [Core Motion handler](../iosnode/Sources/MotionSensors.swift) converts kPa to hPa, checks for a positive finite reading and timestamps the sample using sensor uptime. [MeasurementTime](../iosnode/Sources/Telemetry.swift) projects uptime onto UTC. The [publisher](../iosnode/Sources/MQTTPublisher.swift) checks roughly every 250 ms for a distinct pressure sample at most five seconds old. The default ENV interval is five seconds from the last enqueue. A delayed tick shifts the next deadline. ENV retains the sample's measured_at and source_uptime_ms through queueing and retry.

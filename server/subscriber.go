@@ -50,6 +50,9 @@ func (a *app) ingest(topic string, b []byte, ack func()) bool {
 		case mismatch:
 			a.mismatch.Add(1)
 		default:
+			if s.invalidStamp && (s.kind == "MOT" || s.kind == "ENV") {
+				a.timing.record(timingInput{streamKey{s.node, s.kind}, timingPoint{seen: s.seen, invalid: true, gateway: s.gateway != ""}})
+			}
 			a.malformed.Add(1)
 		}
 	}
@@ -76,6 +79,11 @@ func (a *app) commitDeliveries(ctx context.Context, batch []sample, save func([]
 	for {
 		c, err := save(batch)
 		if err == nil {
+			committed := now()
+			for _, input := range c.timing {
+				input.point.commit = committed - input.point.seen
+				a.timing.record(input)
+			}
 			a.retrying.Store(false)
 			a.stored.Add(c.stored)
 			a.duplicates.Add(c.duplicates)

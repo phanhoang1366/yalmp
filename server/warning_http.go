@@ -35,6 +35,8 @@ func (a *app) warningResponse(snap *warningSnapshot, t int64) object {
 		}
 		if failure != "" {
 			v.Supported = false
+			v.SupportRule = ""
+			v.Recovery = nil
 			v.Quality = "unavailable"
 			v.Candidates = nil
 			v.Confirmed = nil

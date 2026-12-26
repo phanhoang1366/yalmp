@@ -2,6 +2,7 @@ import { chromium } from "playwright-core";
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { delivery } from "./warning-fixtures.mjs";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   for (const width of [1200, 375])
@@ -28,6 +29,13 @@ try {
       let mode = "loading";
       let resume;
       const pending = new Promise((resolve) => (resume = resolve));
+      await page.route("**/api/v1/system", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        assert.deepEqual(json.delivery.streams, []);
+        json.delivery = delivery(json.now);
+        return route.fulfill({ response, json });
+      });
       await page.route("**/api/v1/nodes", async (route) => {
         if (mode === "loading") await pending;
         if (mode === "error") return route.abort();
@@ -181,6 +189,14 @@ try {
       await check("plot");
       await page.locator("#history select").last().selectOption("300");
       await svg.waitFor();
+      await page.locator("#station").selectOption("duo-s-01");
+      const timing = page.locator("#diag-Telemetry-delivery");
+      await timing.locator("summary").click();
+      await timing.getByText(/remains in history/).waitFor();
+      assert.match(await timing.innerText(), /2.31 s · 2 s limit/);
+      assert.match(await timing.innerText(), /3 of 300 late/);
+      assert.match(await timing.innerText(), /-120 ms/);
+      await check("delivery");
       await page.locator("#station").selectOption("iphone6s-01");
       await page
         .getByText("Background monitoring", { exact: true })
@@ -312,20 +328,24 @@ try {
           await field.selectOption("soil_compare");
           await svg.locator("path.soilRaw").waitFor();
           await svg.locator("path.soilFiltered").waitFor();
-          await svg.scrollIntoViewIfNeeded();
+          // Polling replaces the SVG. Scroll its persistent container.
+          const plot = page.locator("#history .plot");
+          await plot.scrollIntoViewIfNeeded();
           // The synthetic spike is the lowest ADC point in the path.
           const path = await svg.locator("path.soilRaw").getAttribute("d");
           const spike = [...path.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].sort(
             (a, b) => +b[2] - +a[2],
           )[0];
-          const position = { x: Math.round(+spike[1]), y: 100 };
-          if (width === 375) await svg.tap({ position });
-          else await svg.hover({ position });
+          // Neighbouring observations are only 1.5 CSS pixels apart on
+          // mobile. Round once, after including the fractional page margin.
+          const bounds = await plot.boundingBox();
+          const x = Math.round(bounds.x + Number(spike[1]));
+          if (width === 375) await page.touchscreen.tap(x, bounds.y + 100);
+          else await page.mouse.move(x, bounds.y + 100);
           assert.match(
             await page.locator("#history output").innerText(),
             /Raw 1976 counts.*Filtered 2455 counts/,
           );
-          const plot = page.locator("#history .plot");
           await plot.press("Escape");
           for (let i = 0; i < 7; i++) await plot.press("ArrowRight");
           assert.match(

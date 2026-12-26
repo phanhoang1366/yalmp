@@ -117,6 +117,8 @@ type warningDecision struct {
 	confirmedWarning
 	At               int64          `json:"at"`
 	Supported        bool           `json:"supported"`
+	SupportRule      string         `json:"support_rule,omitempty"`
+	Recovery         *recoveryInfo  `json:"recovery,omitempty"`
 	ChangedPolicy    bool           `json:"configuration_changed"`
 	Candidates       []candidate    `json:"candidates"`
 	Resets           []invalidation `json:"resets"`
@@ -234,6 +236,7 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 	// the paired T/D winner. Ties prefer the physical rule, then node ID.
 	tiers := []warningLevel{{}, {}, p.Watch, p.Warning, p.Critical}
 	activeLevel := unassessed
+	var strongest string
 	// LastEvidence can advance on unrelated channels during a retained
 	// warning. Track only clocks used by a matching activation predicate.
 	var support int64
@@ -248,6 +251,9 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 		for _, m := range b.Motion {
 			override := func(rule string, seconds int64, keys ...string) {
 				next.Overrides = append(next.Overrides, rule+":"+m.Node)
+				if target > activeLevel {
+					strongest = rule + ":" + m.Node
+				}
 				activeLevel = max(activeLevel, target)
 				if target >= current {
 					recordSupport(keys)
@@ -265,6 +271,9 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 		}
 		keys, why := p.scoreCondition(b, target, v.Score)
 		if why == "" {
+			if target > activeLevel {
+				strongest = "score_" + suffix
+			}
 			activeLevel = max(activeLevel, target)
 			if target >= current {
 				recordSupport(keys)
@@ -325,6 +334,9 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 		if current > unassessed && !next.Supported {
 			next.Reasons = append(next.Reasons, "state_retained")
 		}
+		if current >= watch {
+			next.explainRecovery(p, b, current, v, blocks, strongest)
+		}
 		return next
 	}
 
@@ -354,5 +366,14 @@ func (p warningProfile) decide(old warningDecision, b warningFrame, digest, rese
 	// A lower escalation must not erase elapsed time for stronger targets.
 	// Only the newly entered level may start a recovery timer next tick.
 	next.Candidates = slices.DeleteFunc(next.Candidates, func(c candidate) bool { return slices.Index(levels, c.Target) <= best })
+	if best >= watch {
+		// The transition proof and Blocked describe the outgoing state.
+		// Use the newly confirmed level and origins for current clearance.
+		_, checks := p.release(b, next.confirmedWarning, tiers[best])
+		if len(next.Candidates) > 0 {
+			checks = append(checks, "higher_candidate_active")
+		}
+		next.explainRecovery(p, b, best, tiers[best], checks, strongest)
+	}
 	return next
 }

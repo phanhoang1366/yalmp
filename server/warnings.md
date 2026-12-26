@@ -67,6 +67,15 @@ At least 80% of the weight of the configured feature classes must be measured. `
 
 A stationary displacement continues to contribute T after D returns to zero. Return the platform to its original position with the original baseline intact to test recovery. Setting a new baseline can make the new deviation near zero while leaving the physical displacement unresolved. The old warning remains held across that change and across process restarts. There is no automatic clearing, operator reset or acknowledgement workflow in this phase. Preserve the original experiment and use a distinct site identity for a genuinely new experiment.
 
+## Current recovery checks
+
+For a fresh WATCH, WARNING or CRITICAL snapshot, read `sites[site].recovery` in `GET /api/v1/warnings`. The evaluator projects the actual release checks into this field. It is absent during startup, stale evaluation or failed persistence. History retains the original proof, assessment and policy. The transition tick checks the newly entered level for display while `blocked` still describes the decision that produced the transition.
+
+* `supported` indicates that a current activation predicate reaches at least the displayed level. `support_rule` identifies the strongest matching rule. A lower override can be active without supporting the held level. Fresh evaluations recompute support. `last_support_at` records source time for supporting evidence, including the proof at entry.
+* `recovery.target` names the next lower state. With `status: blocked`, read `blockers` in display order. Each has a stable code and, where applicable, a node, channel, quality, measured value, unit and exclusive upper bound (`below`). Missing original evidence and changed references are independent of who currently contributes to the score.
+* `pending` reports the actual candidate's `eligible_ms` against `required_ms`. A switch in the selected inclination pair alone leaves recovery intact when every required clock continues. A gap, session change, lost channel or renewed movement can interrupt it. See `last_interruption` and `resets`. `ready` means checks passed on entry and the next timer has yet to start.
+* Compare `required_sources` with `assessment.contributing_nodes` and `assessment.features.T.node`. A complete score around 9.9 with 1.13° on the gateway and a quiet iPhone is consistent with CRITICAL → WARNING after 120 eligible seconds below 2.5°. At 1.13° the gateway still blocks WARNING → WATCH, which needs **every** monitored angle below 0.8° plus the other clearance checks for 180 eligible seconds. A missing original iPhone channel would independently block that recovery. Check the actual snapshot for concurrent causes.
+
 ## Time, gaps and replay
 
 The scheduler calls `siteSnapshot` about once per second. It shares the existing assessment lock, SQLite read transaction, bounded motion and environmental history and SAI computations. The pure policy sees the original per-feature capture, collector receipt, session, gateway, mode, revision and eligibility boundary. It never uses a chart trend or chart plate state to reconstruct a missing SAI value.

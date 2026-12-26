@@ -13,6 +13,16 @@ The browser uses local time by default. Optionally add `"timezone": "Asia/Ho_Chi
 
 **System check** is the server time of the system status poll, normally every three seconds. **Evaluated** is the scoring time for the warning snapshot, normally refreshed every second on the site page. Either can be newer. The displays include their time zones. Expand **Measurement details** for the exact scoring time.
 
+## Verify delivery and recovery after upgrade
+
+From C.3.2.2.1, replace the embedded dashboard binary using the existing service configuration. Schema 6, MQTT v1, warning thresholds and publisher settings stay unchanged. After startup confirm the subscription and fresh evaluation, then let the [delivery window](timing.md#telemetry-delivery) fill. Check the MOT and ENV limits on **System** and compare a stream with its expandable Node details summary. P95 needs 20 observations. A broker backlog can initially raise the late count.
+
+For a retained warning compare the primary reason with **Assessment details**, then select the transition number under **Reason at entry**. That transition's measurements and thresholds belong to its recorded policy. The live [recovery checks](warnings.md#current-recovery-checks) describe the next step. A blocked recovery has no progress bar. A pending recovery shows eligible time and can still be interrupted.
+
+```sh
+curl -fsS http://127.0.0.1:8080/api/v1/warnings | jq -c '.error, (.sites[] | {site,at,state,supported,support_rule,last_rule,last_support_at,required_sources,selected:.assessment.features.T.node,score:.assessment.sai,recovery,last_interruption})'
+```
+
 ## Check initialization after upgrade
 
 This refinement uses the existing schema 6. No new migration, policy change or baseline reset is needed when upgrading from C.3.2.2.

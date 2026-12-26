@@ -110,6 +110,13 @@ table {
   width: 100%;
   font-size: 0.94rem;
 }
+#delivery table {
+  margin-top: 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+#delivery details {
+  border: 0;
+}
 th,
 td {
   text-align: left;

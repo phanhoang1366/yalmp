@@ -102,7 +102,10 @@ func (db *store) prune(now int64) error {
 	return nil
 }
 
-type counts struct{ stored, duplicates, conflicts, expired int64 }
+type counts struct {
+	stored, duplicates, conflicts, expired int64
+	timing                                 []timingInput
+}
 
 func (db *store) batch(batch []sample) (c counts, e error) {
 	// Keep exclusive use through COMMIT. On failure database/sql considers
@@ -159,6 +162,7 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 				return conflict()
 			}
 			c.duplicates++
+			c.observe(s, timingPoint{duplicate: true})
 			return nil
 		}
 	}
@@ -188,6 +192,7 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 	}
 	var extended int64
 	repeated := false
+	olderTick := false
 	if s.tick != nil && !s.suspect {
 		extended = *s.tick
 		var tick, prev, at int64
@@ -199,6 +204,7 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 			if s.gateway != "" {
 				extended = prev + int64(int32(*s.tick-tick))
 			}
+			olderTick = extended < prev
 			// The snapshot tick can advance while its cached fix gets older.
 			if s.kind != "POS" && (s.gateway == "" && abs((s.at-at)-(extended-prev)) > 30000 ||
 				extended < prev && s.at > at) {
@@ -239,6 +245,7 @@ func (db *store) save(tx *sql.Tx, s sample, c *counts) error {
 		return e
 	}
 	c.stored++
+	c.observe(s, timingPoint{repeated: repeated, olderTick: olderTick, suspect: s.suspect})
 	if !s.suspect && !repeated {
 		_, e = tx.Exec(`INSERT INTO last_valid(node,field,at)
 			SELECT ?,key,? - CASE WHEN ?='ENV' THEN coalesce(CAST(json_extract(?, '$.'||key||'_age_s')*1000 AS INTEGER),0) ELSE 0 END

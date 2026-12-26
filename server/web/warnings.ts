@@ -141,12 +141,12 @@ function overview(
     const title = v
       ? level(v.state, !!stale || !v.supported)
       : "Warning unavailable";
-    const note = stale || (v && w ? mainReason(v, w.profile) : fallback);
+    const note = stale || (v && w ? mainReason(v, w.profile, true) : fallback);
     const showAngle =
       source && measurement != null && !stale && !note.includes(source);
     return `<div class="siteRow">
   <div><h3><a href="${siteLink(s.id)}">${esc(s.name)}</a></h3><small>${esc(counts(summary))}${stale ? " · Last snapshot" : ""}</small></div>
-  <div>${title}<small>${esc(note)}</small>${c ? `<small>${esc(candidateLabel(c))} · ${progress(c)}</small>` : ""}</div>
+  <div>${title}${note ? `<small>${esc(note)}</small>` : ""}${c ? `<small>${esc(candidateLabel(c))} · ${progress(c)}</small>` : ""}</div>
   <div>${score(!stale ? v?.assessment : undefined)}${showAngle ? `<small>${esc(source)} · ${fixed(measurement)}°</small>` : ""}</div>
   <div><a href="${siteLink(s.id)}" aria-label="View assessment for ${esc(s.name)}">View assessment →</a></div></div>`;
   });

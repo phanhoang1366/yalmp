@@ -9,6 +9,8 @@ import {
   partial,
   awaiting,
   offlinePhone,
+  recovering,
+  delivery,
 } from "./warning-fixtures.mjs";
 
 // Serve only built assets and synthetic responses. No external connections.
@@ -35,6 +37,7 @@ try {
         block,
         release;
       const system = {
+        delivery: delivery(warnings.now),
         now: warnings.now - 3000,
         sites_configured: true,
         uptime_s: 12,
@@ -277,6 +280,65 @@ try {
       await refresh();
       await wait("#contributions", "Readings arrived too close together");
       await check("coverage");
+      const retained = recovering(east);
+      warnings.sites.east = retained;
+      await refresh();
+      await wait(".decisionGrid", "Recovery blocked");
+      assert.match(
+        await text(".decisionGrid"),
+        /duo-s-01 relative inclination is 1.13°.*WATCH requires less than 0.8°/,
+      );
+      assert.doesNotMatch(
+        await text(".decisionGrid"),
+        /Recovery conditions held|meets the watch/,
+      );
+      assert.match(await text(".decisionTimes"), /Reason at entry/);
+      assert.equal(await page.locator("#decision progress").count(), 0);
+      await check("retained");
+      retained.supported = true;
+      retained.support_rule = "score_warning";
+      await refresh();
+      await wait(".decisionGrid", "support WARNING");
+      assert.doesNotMatch(
+        await text(".decisionGrid"),
+        /Retained|meets the watch/,
+      );
+      retained.supported = false;
+      delete retained.support_rule;
+      retained.recovery.blockers.unshift({
+        code: "original_source_missing",
+        node: "iphone6s-01",
+        channel: "T",
+        quality: "disconnected",
+      });
+      await refresh();
+      await wait(".decisionGrid", "Original source iphone6s-01");
+      assert.match(
+        await text(".decisionGrid"),
+        /Disconnected.*Current inclination from duo-s-01/,
+      );
+      retained.recovery = {
+        ...retained.recovery,
+        status: "pending",
+        eligible_ms: 84000,
+        blockers: [],
+      };
+      retained.candidates = [
+        {
+          ...candidate,
+          rule: "recovery_confirmed",
+          target: "WATCH",
+          required_ms: 180000,
+          eligible_ms: 84000,
+        },
+      ];
+      await refresh();
+      await wait(".decisionGrid", "84 / 180 s eligible");
+      assert.doesNotMatch(
+        await text(".decisionGrid"),
+        /blocked|meets the watch/,
+      );
+      await check("recovering");
       warnings.sites.east = east;
       sites.sites[0].nodes[1].id = "probe-01";
       await page.reload();
@@ -524,9 +586,26 @@ try {
       await wait("#sites", "WARNING · Retained");
       assert.doesNotMatch(await text("#sites"), /3\.00°/);
       await check("overview");
+      warnings.sites.east = recovering(scenario().east);
+      await refresh();
+      await wait("#sites", "Recovery blocked by relative inclination");
+      assert.doesNotMatch(await text("#sites"), /requires less than|0\.8°/);
       await page.locator("nav a[href='#system']").click();
       await wait("#engine", "Shadow mode");
+      await wait("#delivery", "-120 ms");
+      assert.match(await text("#delivery"), /3 \/ 300/);
+      assert.match(await text("#delivery"), /1.42 s/);
+      assert.match(await text("#delivery"), /—/);
+      await page.locator("#delivery summary").click();
+      await wait("#delivery", "Apparent delivery delay");
+      await wait("#delivery", "-180 ms");
+      await check("delivery");
       if (width === 375 && colorScheme === "dark") {
+        system.delivery.streams = [];
+        system.delivery.from = system.delivery.at - 2000;
+        await page.reload();
+        await wait("#delivery", "No motion or environmental observations");
+        await wait("#delivery", "Since collector restart");
         sites.sites = [];
         warnings.sites = {};
         await page.goto(origin + "/#site/missing");

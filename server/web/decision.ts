@@ -106,6 +106,15 @@ type Movement = {
   recent_deg_min: number | null;
   baseline_revision: number;
 };
+type ReleaseBlock = {
+  code: string;
+  node?: string;
+  channel?: string;
+  quality?: string;
+  value?: number;
+  unit?: string;
+  below?: number;
+};
 export type View = {
   site: string;
   name: string;
@@ -114,6 +123,15 @@ export type View = {
   quality: string;
   assessment_quality: string;
   supported: boolean;
+  support_rule?: string;
+  required_sources?: Record<string, number>;
+  recovery?: {
+    status: "pending" | "blocked" | "ready";
+    target: string;
+    required_ms: number;
+    eligible_ms: number;
+    blockers: ReleaseBlock[];
+  };
   entered_at?: number;
   time_in_state_ms: number;
   last_transition_id?: number;
@@ -247,7 +265,8 @@ const messages: Record<string, string> = {
   uncalibrated: "Calibration required",
   provisional_calibration: "Provisional calibration",
   invalid: "Invalid measurement",
-  delayed: "Delayed observations excluded",
+  delayed:
+    "Delayed observations excluded from live assessment. Readings remain in history.",
   stale: "Stale observation",
   maintenance: "Excluded for maintenance",
   portable: "Portable deployment",
@@ -375,7 +394,65 @@ function blockText(code: string, v: View, p: Profile) {
     return "Unrecognized assessment check. See diagnostic codes.";
   return explain(code);
 }
+function releaseText(x: ReleaseBlock, v: View, brief = false) {
+  const id = x.node;
+  const channel = names[x.channel ?? ""] ?? "Evidence";
+  const suffix = units[x.unit ?? ""] ?? " points";
+  if (x.value != null && x.below != null) {
+    const score = x.code === "release_score_not_met";
+    if (brief)
+      return (
+        "Recovery blocked by " +
+        (score ? "the clearance score" : channel.toLowerCase())
+      );
+    const name = score
+      ? "Clearance score ceiling"
+      : id + " " + channel.toLowerCase();
+    return `${name} is ${fixed(x.value, score ? 1 : 2)}${suffix}. Recovery to ${v.recovery!.target} requires less than ${x.below}${suffix}.`;
+  }
+  if (
+    x.code === "original_source_missing" ||
+    x.code === "movement_incomplete"
+  ) {
+    const metric = v.assessment.nodes?.find((n) => n.node === id)?.features[
+      x.channel ?? ""
+    ];
+    const reason =
+      metric && !metric.available
+        ? observationStatus(metric, v.minimum_observation_coverage)
+        : x.quality
+          ? explain(x.quality)
+          : "No eligible observation";
+    if (brief)
+      return x.quality === "delayed"
+        ? "Recent measurements arrived late on " + id
+        : "Waiting for " + channel.toLowerCase() + " from " + id;
+    const source =
+      x.code === "original_source_missing" ? "Original source " : "";
+    return `${source}${id} · ${channel} · ${reason}`;
+  }
+  if (x.code === "rate_not_clear")
+    return "Waiting for the inclination trend on " + id + ".";
+  if (x.code === "baseline_changed" || x.code === "calibration_changed")
+    return `${explain(x.code)} on ${id} since entry.`;
+  if (x.code.startsWith("missing_"))
+    return channel + " · " + explain(x.quality);
+  return explain(x.code);
+}
 function clearance(v: View, p: Profile) {
+  if (v.recovery) {
+    const original = new Set(
+      v.recovery.blockers
+        .filter((x) => x.code === "original_source_missing")
+        .map((x) => x.node + "/" + x.channel),
+    );
+    const failures = v.recovery.blockers.filter(
+      (x) =>
+        x.code !== "movement_incomplete" ||
+        !original.has(x.node + "/" + x.channel),
+    );
+    return [...new Set(failures.map((x) => releaseText(x, v)))];
+  }
   const blocks = [
     ...new Set([...(v.clearance_blocks ?? []), ...(v.blocked ?? [])]),
   ].filter((x) => x && !scoreCheck(x));
@@ -397,10 +474,36 @@ function clearance(v: View, p: Profile) {
   return [...new Set(blocks.map((x) => blockText(x, v, p)))];
 }
 
-export function mainReason(v: View, p: Profile) {
+export function mainReason(v: View, p: Profile, brief = false) {
   if (v.quality === "paused") return "Monitoring is paused for maintenance.";
   const c = candidates(v)[0];
   if (c?.rule === "initial_normal") return "Collecting stable observations.";
+  if (v.recovery) {
+    const r = v.recovery;
+    if (r.status === "pending")
+      return brief
+        ? ""
+        : "Clearance conditions are met. Collecting eligible observations.";
+    if (r.status === "ready")
+      return brief
+        ? "Awaiting recovery timing"
+        : "Clearance conditions are met. Recovery timing can begin at the next evaluation.";
+    if (!v.supported && r.blockers.length) {
+      const x = r.blockers[0];
+      const selected = v.assessment.features.T?.node;
+      const alternate =
+        x.code === "original_source_missing" &&
+        ["T", "D"].includes(x.channel ?? "") &&
+        selected &&
+        selected !== x.node;
+      return (
+        releaseText(x, v, brief) +
+        (alternate && !brief ? " · Current inclination from " + selected : "")
+      );
+    }
+    if (v.support_rule?.startsWith("score_"))
+      return "Current score and eligible observations support " + v.state + ".";
+  }
   const first = clearance(v, p)[0];
   const unconfirmed = v.state === "UNASSESSED";
   if (unconfirmed && !c)
@@ -415,8 +518,8 @@ export function mainReason(v: View, p: Profile) {
     return (
       first || (reason && explain(reason)) || "No recent eligible measurements."
     );
-  if (v.active_overrides?.length) {
-    const [rule, node] = v.active_overrides[0].split(":");
+  if (v.support_rule || v.active_overrides?.length) {
+    const [rule, node] = (v.support_rule || v.active_overrides[0]).split(":");
     const m = v.movement?.find((x) => x.node === node);
     if (m && rule.startsWith("inclination_"))
       return `${node} · ${fixed(m.inclination_deg)}° meets the ${rule.slice(12)} movement threshold.`;
@@ -507,9 +610,20 @@ export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
     primary = cs[0];
   const initial = v.state === "UNASSESSED";
   const blocks = clearance(v, p);
+  const incomplete = v.recovery
+    ? v.recovery.blockers.some((x) => x.code === "movement_incomplete")
+    : v.blocked?.some((x) => x?.startsWith("movement_incomplete:"));
   const checks = (v.blocked ?? []).filter(scoreCheck);
-  const recovery = levels.indexOf(v.state) >= 2 && !primary && blocks.length;
+  const recovery = v.recovery
+    ? v.recovery.status === "blocked"
+    : levels.indexOf(v.state) >= 2 && !primary && blocks.length;
   const reason = stale || mainReason(v, p);
+  const primaryBlock =
+    recovery && !stale && (v.recovery ? !v.supported : reason === blocks[0]);
+  const rest =
+    primaryBlock && v.recovery && v.quality !== "paused"
+      ? blocks.slice(1)
+      : blocks;
   const reset = v.last_interruption;
   const list = (items: string[]) =>
     items.length
@@ -531,6 +645,9 @@ export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
     policy: v.policy_digest,
     entry: v.entry_policy_digest,
     reasons: v.reasons,
+    support_rule: stale ? undefined : v.support_rule,
+    recovery: stale ? undefined : v.recovery,
+    required_sources: v.required_sources,
     clearance_blocks: v.clearance_blocks,
     blocked: v.blocked,
     resets: v.resets,
@@ -539,7 +656,7 @@ export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
   };
   return `<div class="decisionGrid"><div>
  <h2>${level(v.state, retained)}</h2>
- <p>${recovery && !stale && reason === blocks[0] ? "Recovery blocked · " : ""}${esc(reason)}</p>
+ <p>${primaryBlock ? "<b>Recovery blocked</b> · " : ""}${esc(reason)}</p>
  <small>${esc(counts(v.summary))}${stale ? " · Last snapshot" : initial ? "" : " · " + qualityLabel(v.quality)}</small>
  </div><div>
  <div class="scoreLine">${stale ? "Current Slope Anomaly Index unavailable" : score(v.assessment, true)}</div>
@@ -566,7 +683,7 @@ export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
        ? `<div><small>Last eligible observation</small>${observation(v.last_evidence_at)}</div>`
        : ""
  }
- ${v.last_rule ? `<div><small>Reason for current state</small>${esc(explain(v.last_rule))}${v.last_transition_id ? ` · <button type="button" class="entry" aria-label="Inspect transition ${v.last_transition_id}">#${v.last_transition_id}</button>` : ""}${v.configuration_changed ? " · Earlier configuration" : ""}</div>` : ""}
+ ${v.last_rule ? `<div><small>Reason at entry</small>${esc(explain(v.last_rule))}${v.last_transition_id ? ` · <button type="button" class="entry" aria-label="Inspect transition ${v.last_transition_id}">#${v.last_transition_id}</button>` : ""}${v.configuration_changed ? " · Earlier configuration" : ""}</div>` : ""}
  </div>`
  }
  <small class="monitoring">${notice}</small>
@@ -576,10 +693,11 @@ export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
    stale
      ? "<p>Progress unavailable. Values describe the last snapshot.</p>"
      : `<p>${qualityLabel(v.quality)}${v.last_evidence_at ? " · Last eligible observation " + stamp(v.last_evidence_at) : ""}</p>
- <p>${initial ? "Initial NORMAL requires " + p.initial_normal_s + " eligible seconds" : "Clearance requirements"} · score ceiling below ${limits.release_score} · inclination below ${limits.release_deg}° · trend below ${p.release_deg_min}°/min</p>
+ <p>${initial ? "Initial NORMAL requires " + p.initial_normal_s + " eligible seconds" : v.recovery ? "Recovery to " + esc(v.recovery.target) + " requires " + seconds(v.recovery.required_ms) + " eligible seconds" : "Clearance requirements"} · score ceiling below ${limits.release_score} · inclination below ${limits.release_deg}° · trend below ${p.release_deg_min}°/min</p>
+ ${v.recovery && v.required_sources ? `<p>Sources required since escalation · ${esc([...new Set(Object.keys(v.required_sources).map((k) => k.split("/")[0]))].join(", "))}<br>Current score sources · ${esc(v.assessment.contributing_nodes?.join(", ") || "None")}</p>` : ""}
  <p>Scoring inputs by weight ${pct(v.assessment.available_weight)} · Eligible weight for clearance ${pct(v.clearance_coverage)} (${pct(p.minimum_clear_fraction)} required) · Clearance score ceiling ${v.clearance_score_ceiling.toFixed(1)} points</p>
- ${v.blocked?.some((x) => x?.startsWith("movement_incomplete:")) ? "<p>One node can supply the score. Clearance requires inclination, trend and vibration readings from every expected stationary motion node.</p>" : ""}
- ${blocks.length ? "<b>" + (initial ? "Initial NORMAL blocked" : recovery ? "Recovery blocked" : "Clearance checks") + "</b>" + list(blocks) : ""}
+ ${incomplete ? "<p>One node can supply the score. Clearance requires inclination, trend and vibration readings from every expected stationary motion node.</p>" : ""}
+ ${rest.length ? "<b>" + (initial ? "Initial NORMAL blocked" : rest.length < blocks.length ? "Other recovery checks" : recovery ? "Recovery blocked" : "Clearance checks") + "</b>" + list(rest) : ""}
  ${v.active_overrides?.length ? "<b>Active movement overrides</b>" + list(v.active_overrides.map((x) => words(x).replace(":", " · "))) : ""}
  ${checks.length ? "<b>Score checks</b>" + list(checks.map(explain)) : ""}
  ${

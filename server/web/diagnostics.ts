@@ -1,5 +1,6 @@
 import type { Station } from "./main";
 import { local } from "./time";
+import { deliveryRows, type Delivery } from "./delivery";
 export function duration(seconds: number) {
   let s = Math.floor(seconds);
   const bits = [];
@@ -34,7 +35,7 @@ function format(v: unknown, unit = "") {
   }
   return String(v);
 }
-export function diagnostics(root: HTMLElement, n: Station) {
+export function diagnostics(root: HTMLElement, n: Station, timing?: Delivery) {
   const prev = root.dataset.node === n.node;
   const open = new Set(
     [...root.querySelectorAll("details[open]")].map((d) => d.id),
@@ -136,6 +137,12 @@ export function diagnostics(root: HTMLElement, n: Station) {
     ["CRC errors", stats?.crc_errors],
     ["Frames received", stats?.frames_received],
   ]);
+  if (timing)
+    section(
+      "Telemetry delivery",
+      deliveryRows(timing, n.node),
+      "Apparent delay includes buffering and clock differences. A timely packet still needs valid, sufficiently frequent measurements for live assessment.",
+    );
   section(
     "Motion acquisition",
     [

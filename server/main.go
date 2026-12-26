@@ -31,6 +31,7 @@ type stats struct {
 	start                                                                                                                 time.Time
 }
 type app struct {
+	timing    deliveryTiming
 	admin     adminAccess
 	inventory inventory
 	scoring   saiProfile

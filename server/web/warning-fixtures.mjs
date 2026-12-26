@@ -281,6 +281,124 @@ export function scenario() {
   };
   return { east, west, candidate, warnings, sites, history };
 }
+export function recovering(east) {
+  const v = awaiting(east),
+    r = v.assessment;
+  const phone = "iphone6s-01";
+  r.nodes[1].features = structuredClone(r.nodes[1].features);
+  Object.assign(r.features.T, {
+    node: station,
+    value: 1.13,
+    score: 28.25,
+    contribution: 9.8875,
+  });
+  Object.assign(r.features.D, { node: station, value: 0.01 });
+  r.nodes[0].features = r.features;
+  Object.assign(r, {
+    sai: 9.8875,
+    observed_contribution: 9.8875,
+    lower_bound: 9.8875,
+    upper_bound: 9.8875,
+    contributing_nodes: [station],
+  });
+  return Object.assign(v, {
+    state: "WARNING",
+    quality: "degraded",
+    last_rule: "recovery_confirmed",
+    entered_at: at - 9000,
+    time_in_state_ms: 9000,
+    last_support_at: at - 9000,
+    required_sources: { [phone + "/T"]: 3 },
+    active_overrides: ["inclination_watch:" + station],
+    movement: [
+      ...v.movement,
+      {
+        ...v.movement[0],
+        node: station,
+        inclination_deg: 1.13,
+        rate_deg_min: 0.01,
+      },
+    ],
+    clearance_blocks: [],
+    blocked: [
+      "critical:score_below_threshold",
+      "displacement_persists:" + station,
+    ],
+    clearance_score_ceiling: 9.8875,
+    clearance_coverage: 1,
+    recovery: {
+      target: "WATCH",
+      status: "blocked",
+      required_ms: 180000,
+      eligible_ms: 0,
+      blockers: [
+        {
+          code: "displacement_persists",
+          node: station,
+          channel: "T",
+          value: 1.13,
+          unit: "deg",
+          below: 0.8,
+        },
+      ],
+    },
+  });
+}
+
+export function delivery(at) {
+  const motion = {
+    node: station,
+    stream: "MOT",
+    count: 300,
+    basis: "received_at",
+    latest_ms: 2310,
+    median_ms: 580,
+    p95_ms: 1420,
+    min_ms: -180,
+    max_ms: 2310,
+    late: 3,
+    future: 0,
+    limit_ms: 2000,
+    timing_eligible_pct: 99,
+    last_received_at: at - 50,
+    last_eligible_receipt_at: at - 1060,
+    latest_timing: "delayed",
+    latest_receipt_to_commit_ms: 18,
+  };
+  return {
+    at,
+    from: at - 299999,
+    window_ms: 300000,
+    p95_min_samples: 20,
+    future_limit_ms: 5000,
+    streams: [
+      motion,
+      {
+        ...motion,
+        stream: "ENV",
+        count: 10,
+        p95_ms: null,
+        latest_ms: -120,
+        late: 0,
+        limit_ms: 5000,
+        latest_timing: "within_limits",
+        timing_eligible_pct: 100,
+      },
+      {
+        ...motion,
+        node: "iphone6s-01",
+        basis: "measured_at",
+        latest_ms: 108,
+        median_ms: 125,
+        p95_ms: 260,
+        max_ms: 430,
+        late: 0,
+        latest_timing: "within_limits",
+        timing_eligible_pct: 100,
+      },
+    ],
+  };
+}
 // Example with complete selected inputs and a second, under-observed mount.
 // The two independent failures are possible together, not a live capture.
 export function awaiting(east) {

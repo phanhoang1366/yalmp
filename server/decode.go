@@ -21,6 +21,7 @@ type sample struct {
 	data                                                                             string
 	hash                                                                             [32]byte
 	suspect                                                                          bool
+	invalidStamp                                                                     bool
 }
 
 var invalid = errors.New("malformed")
@@ -244,10 +245,12 @@ func decode(prefix, topic string, b []byte, seen int64) (s sample, err error) {
 	s.stamp = str(m[s.basis])
 	at, ok := timestamp(s.stamp)
 	if !ok {
+		s.invalidStamp = true
 		return s, invalid
 	}
 	s.at = at
 	if at > seen+clockSkewMS || at < earliestUTC {
+		s.invalidStamp = at < earliestUTC
 		s.suspect = true
 		s.at = seen
 	}

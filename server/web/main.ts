@@ -1,4 +1,5 @@
-import { get, escapeText, table } from "./ui";
+import { get, escapeText, table, paint } from "./ui";
+import { deliveryTable, type Delivery } from "./delivery";
 import { WarningDashboard } from "./warnings";
 import { HistoryChart } from "./chart";
 import { renderSites, type Sites } from "./assessment";
@@ -64,6 +65,7 @@ export type Station = {
   latest: Record<string, Reading>;
 };
 type Stats = Record<string, number> & {
+  delivery?: Delivery;
   mqtt: boolean;
   maps: Provider;
   sites_configured: boolean;
@@ -402,6 +404,7 @@ function render() {
         ?.focus({ preventScroll: true });
   };
   if (view === "system") {
+    paint(el("delivery"), deliveryTable(stats.delivery));
     el("stats").innerHTML =
       "<dl>" +
       pairs({
@@ -553,7 +556,7 @@ function render() {
       (disabled.length
         ? "<p>Unsupported or unavailable · " + disabled.join(", ") + "</p>"
         : "");
-    diagnostics(el("diagnostics"), n);
+    diagnostics(el("diagnostics"), n, stats.delivery);
     restoreAge();
   }
 }

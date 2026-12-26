@@ -57,7 +57,7 @@ func (p warningProfile) clock(s saiProfile, t int64, key string, f saiFeature, s
 			c.Gap = min(c.Gap, f.Calibration.MaxGap)
 		}
 	}
-	return c, t-c.At <= age && t-c.Seen <= age && c.Seen-c.At <= delay && c.At-c.Seen <= clockSkewMS
+	return c, t-c.At <= age && t-c.Seen <= age && deliveryGate(c.Seen-c.At, delay) == "within_limits"
 }
 
 // The long regression alone can remain steep for most of a minute after
