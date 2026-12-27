@@ -11,7 +11,7 @@ Both server builds evaluate configured sites even when no dashboard is connected
 
 ## State diagram
 
-Each upward arrow requires a confirmed rule for its destination. Initialization can enter any supported level. A telemetry outage retains the last confirmed level.
+This diagram shows automatic decisions. Each upward arrow requires a confirmed rule for its destination. Initialization can enter any supported level. A telemetry outage retains the last confirmed level. A separate [administrative reset](#administrative-reset) can return an elevated site to UNASSESSED during full maintenance.
 
 ```mermaid
 stateDiagram-v2
@@ -65,7 +65,17 @@ At least 80% of the weight of the configured feature classes must be measured. `
 
 **Original evidence.** Persist the channels and revisions that actually supported each upward transition. Keep them through intermediate recoveries until NORMAL. A disconnected, retired or uncalibrated source cannot be replaced by a newly selected quiet neighbor. No automatic equivalence across installations is assumed. The same source may resume after a session restart, following a new period of reliable evidence. A changed reference or pinned calibration revision blocks automatic recovery. Inspect `required_sources`, `baseline_changed`, `calibration_changed` and `original_source_missing` before interpreting a held state.
 
-A stationary displacement continues to contribute T after D returns to zero. Return the platform to its original position with the original baseline intact to test recovery. Setting a new baseline can make the new deviation near zero while leaving the physical displacement unresolved. The old warning remains held across that change and across process restarts. There is no automatic clearing, operator reset or acknowledgement workflow in this phase. Preserve the original experiment and use a distinct site identity for a genuinely new experiment.
+A stationary displacement continues to contribute T after D returns to zero. Return the platform to its original position with the original baseline intact to test recovery. Setting a new baseline can make the new deviation near zero while leaving the physical displacement unresolved. The old warning remains held across that change and across process restarts. For an intentional change of reference, see [administrative reset](#administrative-reset).
+
+## Administrative reset
+
+Use the [maintenance workflow](warning-dashboard.md#reset-a-warning-during-maintenance) when an experiment or installation change makes the original evidence unusable. Maintenance alone always retains an elevated state. Only an administrator can explicitly end a WATCH, WARNING or CRITICAL episode while **every configured node** at that site has an active maintenance interval. This action does not establish physical recovery.
+
+The server records a state change to UNASSESSED with `last_rule=administrative_reset`. It discards pending timers, pinned sources and prior evidence times for the current decision. The next evaluation uses the existing post-maintenance cutoffs, freshness limits and confirmation periods. A new escalation can occur directly from UNASSESSED. Other sites, baselines, measurements and experiment records are unchanged.
+
+An authenticated administrator's fresh `GET /api/v1/warnings` includes `reset_tokens` keyed by eligible site ID. Send `POST /api/v1/warnings/{site}/reset` through the [same authenticated proxy](maintenance.md), with the exact configured Origin, `X-Slopewatch-Action: warning-reset` and `Content-Type: application/json`. The body is `{"token":"<current site token>","confirm":true,"reason":"Replaced the test mount"}`. The reason must be a single nonblank line of up to 160 characters. The token checks the decision, policy and maintenance intervals. A stale, incomplete or repeated reset returns 409. Refresh and review the current decision before submitting again.
+
+The audit entry, warning checkpoint and cancellation of outstanding site notifications commit together. History identifies this administrative transition by `detail.reset`, with the previous decision ID and maintenance interval IDs. Only administrators can see the account and reason. There is no winning candidate. The timeline uses the rule `administrative_reset`. Experiment analysis records the boundary as `kind=reset` and excludes it from confirmed transition counts, response times and recoveries. Schema 8 remains unchanged. Use the updated dashboard to inspect history containing reset events.
 
 ## Current recovery checks
 
@@ -133,7 +143,7 @@ These excerpts come from `TestShadowScheduledCases` with a motion-only site. Val
 
 ### History and persistence
 
-`GET /api/v1/warnings/history?site=ID` returns newest transitions first. Choose `kind=transition`, `quality`, `configuration` or `all`. Limit defaults to 20 with a maximum of 100. Pass `next_before` as the exclusive `before` cursor until null. Each event has an increasing SQLite ID, site, time, kind, policy digest and detail. A transition includes previous and new state, rule, supporting channel clocks, elapsed time, movement, original sources and full SAI. A simultaneous quality change appears in the same record. The response maps each digest to its configuration under `policies`.
+`GET /api/v1/warnings/history?site=ID` returns newest transitions first. Choose `kind=transition`, `quality`, `configuration` or `all`. Limit defaults to 20 with a maximum of 100. Pass `next_before` as the exclusive `before` cursor until null. Each event has an increasing SQLite ID, site, time, kind, policy digest and detail. An evidence-based transition includes previous and new state, rule, supporting channel clocks, elapsed time, movement, original sources and full SAI. Check for `detail.reset` before reading `detail.candidate`. A simultaneous quality change appears in the same record. The response maps each digest to its configuration under `policies`.
 
 Migration 005 keeps the warning and scoring JSON, member configuration, assessment settings, cadences and calibrations once per digest. Events and state updates commit in one transaction on the existing writer. Quality-only events expire with `SW_DAYS`. Transition records, configuration changes, policy definitions and current states survive telemetry pruning. Monitor storage as experiments accumulate. The evaluator checkpoints changing evidence at most once per minute outside state, policy and quality changes. After an abrupt stop the last observation time can consequently lag. Pending timers always start fresh.
 

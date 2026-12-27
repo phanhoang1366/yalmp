@@ -4,7 +4,7 @@ Maintenance marks intentional downtime for one known node. It works with either 
 
 ## Upgrade and local controls
 
-Back up the SQLite database as described in the [deployment guide](README.md) before opening it with the new binary. The service and CLI both apply migrations through 007 on open. Older binaries require a matching backup. Use the same binary for CLI and service. No additional process or site file is needed for maintenance. The same authorized dashboard accounts can [record experiments](experiments.md).
+Back up the SQLite database as described in the [deployment guide](README.md) before opening it with the new binary. The service and CLI both apply migrations through 008 on open. Older binaries require a matching backup. Use the same binary for CLI and service. No additional process or site file is needed for maintenance. The same authorized dashboard accounts can [record experiments](experiments.md).
 
 For the example systemd installation, run the following on the server with the service running and its WAL already open. Adapt SW_DB for a different installation. For a local test database use the same commands without sudo.
 
@@ -41,7 +41,7 @@ During maintenance, live site calculations omit that node. After maintenance the
 
 After maintenance, the live calculation starts with observations at or after the end time. Waiting for a new sample and rebuilding sufficient window coverage can take time. The first post-interval cumulative counters establish a fresh origin per session. Plate confirmation starts again without carrying test wetness into the live assessment. Raw and historical C.2 calculations continue to include all stored samples, so they can temporarily differ from the live assessment. Late telemetry is filtered by the existing source clock, including gateway reception time for STM32. The system cannot recover an earlier physical capture time absent from the protocol.
 
-Maintenance supplies no evidence of recovery and must never clear an existing warning. [Operational notifications](notifications.md) about missing evidence or complete site telemetry loss are suppressed during maintenance. Confirmed transitions from other eligible evidence retain their normal notification policy.
+Maintenance supplies no evidence of recovery. Starting, ending or expiring an interval never clears an existing warning. While the entire site is paused, an administrator can explicitly [reset an elevated warning to UNASSESSED](warning-dashboard.md#reset-a-warning-during-maintenance). [Operational notifications](notifications.md) about missing evidence or complete site telemetry loss are suppressed during maintenance. Confirmed transitions from other eligible evidence retain their normal notification policy.
 
 ## Optional browser writes
 

@@ -1,4 +1,11 @@
-import { get, escapeText, table, paint } from "./ui";
+import {
+  get,
+  escapeText,
+  table,
+  paint,
+  rangeLabel,
+  type SoilRange,
+} from "./ui";
 import { deliveryTable, type Delivery } from "./delivery";
 import { WarningDashboard } from "./warnings";
 import { updateNotifications } from "./notifications";
@@ -12,6 +19,8 @@ import { Geography, type Provider } from "./geography";
 import { diagnostics, duration } from "./diagnostics";
 export type Reading = {
   soil?: {
+    raw_range?: string;
+    range?: SoilRange;
     filtered: number | null;
     quality: "good" | "insufficient" | "noisy" | "stale" | "invalid";
     samples: number;
@@ -241,7 +250,14 @@ function value(n: Station, k: string) {
           : escapeText(value);
     return (
       display +
-      (result.out_of_range ? " " + warn("Outside reference range") : "")
+      (result.out_of_range
+        ? " " +
+          warn(
+            (k === "soil_relative_percent" &&
+              rangeLabel(signal?.range?.status)) ||
+              "Outside reference range",
+          )
+        : "")
     );
   }
   if (typeof v === "number") return v.toFixed(precision) + " " + unit;
@@ -548,6 +564,9 @@ function render() {
               (k === "soil_filtered" && r?.soil
                 ? "<small>Signal quality · " +
                   label(r.soil.quality) +
+                  (r.soil.range
+                    ? " · " + rangeLabel(r.soil.range.status)
+                    : "") +
                   "</small>"
                 : ""),
             typeof readingValue(r, k) === "number"

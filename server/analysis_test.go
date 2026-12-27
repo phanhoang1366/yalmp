@@ -369,7 +369,7 @@ func TestAnalysisScheduledCalibration(t *testing.T) {
 	}
 	r := f.report()
 	v := findResult(t, r, duo, "Relative soil", "step", 1)
-	if v.Count != 2 || v.Excluded["configuration changed"] != 4 || findResult(t, r, duo, "Soil raw", "step", 1).Count != 10 {
+	if v.Count != 2 || v.Excluded["configuration changed"] != 4 || findResult(t, r, duo, "Soil raw", "step", 1).Count != 10 || !v.Observation.Withheld || v.Observation.Range.Eligible != 2 || v.Observation.Range.Revision != 1 {
 		t.Fatal(v)
 	}
 	if a.profiles[duo]["soil"][1].Version != 2 {

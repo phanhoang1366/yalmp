@@ -35,8 +35,31 @@
 #site p {
   margin: 0.5rem 0;
 }
-#siteNotice:empty {
+#siteNotice:empty,
+#resetStatus:empty {
   display: none;
+}
+#resetWarning summary,
+#resetWarning button[type="submit"] {
+  color: var(--warn);
+}
+#resetWarning form {
+  max-width: 44rem;
+  padding-bottom: 0.5rem;
+}
+#resetReason {
+  display: block;
+  width: 100%;
+  margin: 0.25rem 0 0.7rem;
+}
+#resetWarning label {
+  display: block;
+  margin-block: 0.65rem;
+}
+#resetWarning input[type="checkbox"] {
+  width: 1.05rem;
+  height: 1.05rem;
+  vertical-align: middle;
 }
 #siteNotice {
   color: var(--warn);

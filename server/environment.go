@@ -11,6 +11,7 @@ type envPoint struct {
 	at         int64
 	soil, rain *calibration.Profile
 	moisture   float64
+	filtered   int
 	soilOK     bool
 	quality    string
 	plate      calibration.State
@@ -100,6 +101,7 @@ func (a *app) series(ctx context.Context, tx *sql.Tx, node string, end, since, c
 				p.quality = signal.Quality
 				if p.soil != nil && signal.Quality == "good" {
 					p.moisture = p.soil.RelativeSoil(*signal.Filtered)
+					p.filtered = *signal.Filtered
 					p.soilOK = true
 				}
 			}
@@ -257,6 +259,7 @@ func (a *app) environment(ctx context.Context, tx *sql.Tx, n member, r object, t
 			}
 			v["state"] = "available"
 			v["percent"] = last.moisture
+			v["calibration_range"] = last.soil.SoilRange(float64(last.filtered))
 			for key, sec := range map[string]int64{"10m": 600, "1h": 3600, "6h": 21600} {
 				v[key] = envWindow(points, sec, step, a.inventory.Settings.Minimum, true)
 			}

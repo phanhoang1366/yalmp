@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"slopewatch/internal/calibration"
+	"strings"
 )
 
 type experimentContext struct {
+	Retained       *bool         `json:"retained_at_start,omitempty"`
 	SiteName       string        `json:"site_name"`
 	Zone           string        `json:"timezone,omitempty"`
 	Scoring        string        `json:"scoring"`
@@ -55,8 +57,12 @@ func (a *app) captureExperiment(ctx context.Context, tx *sql.Tx, x *experiment) 
 	if w := a.warnings; w != nil {
 		c.Warning, c.WarningVersion, c.Mode = w.profile.ID, w.profile.Version, w.profile.Mode
 		snap := w.published.Load()
-		if v := snap.sites[x.Site]; v != nil {
+		if v := snap.sites[x.Site]; v != nil && v.At <= t {
 			c.State, c.Evaluated = v.State, v.At
+			if snap.failure == "" && v.At > 0 && t-v.At <= w.profile.Stall && v.Recovery != nil {
+				held := !v.Supported
+				c.Retained = &held
+			}
 		}
 	}
 	for _, id := range x.Nodes {
@@ -190,20 +196,39 @@ func (a *app) recordExperiment(ctx context.Context, id int64, in experimentReque
 			return out, wrongStep
 		}
 		event = *in.Event
-		if e = x.apply(&event, t); e != nil {
-			return out, e
-		}
-		x.Last = t
 		if x.Ended != nil {
-			x.EndPolicy = a.experimentPolicy(x.Site)
-		}
-		res, e := tx.ExecContext(ctx, `UPDATE experiments SET data=?,status=?,ended_at=?,revision=revision+1
+			// Append a dated clarification without rewriting the original snapshot.
+			if event.Type != "retrospective" || t < *x.Ended || x.Revision >= maxActions {
+				return out, wrongStep
+			}
+			if event.Step != 0 || event.Node != "" || event.AppliedTarget || event.Provenance != "" || event.Value != nil || event.Unit != "" || event.Label != "" || !experimentText(event.Notes, 1000) || strings.TrimSpace(event.Notes) == "" {
+				return out, badExperiment
+			}
+			event.Type = "clarification"
+			res, err := tx.ExecContext(ctx, `UPDATE experiments SET revision=revision+1 WHERE id=? AND revision=? AND ended_at IS NOT NULL
+ AND (SELECT at FROM experiment_events WHERE experiment=? ORDER BY revision DESC LIMIT 1)<=?`, id, in.Revision, id, t)
+			if err != nil {
+				return out, err
+			}
+			if rows, _ := res.RowsAffected(); rows != 1 {
+				return out, wrongStep
+			}
+		} else {
+			if e = x.apply(&event, t); e != nil {
+				return out, e
+			}
+			x.Last = t
+			if x.Ended != nil {
+				x.EndPolicy = a.experimentPolicy(x.Site)
+			}
+			res, e := tx.ExecContext(ctx, `UPDATE experiments SET data=?,status=?,ended_at=?,revision=revision+1
    WHERE id=? AND revision=? AND status='running'`, encode(x.experimentData), x.Status, x.Ended, id, in.Revision)
-		if e != nil {
-			return out, e
-		}
-		if rows, _ := res.RowsAffected(); rows != 1 {
-			return out, wrongStep
+			if e != nil {
+				return out, e
+			}
+			if rows, _ := res.RowsAffected(); rows != 1 {
+				return out, wrongStep
+			}
 		}
 	}
 	out = experimentReceipt{id, in.Revision + 1, t}

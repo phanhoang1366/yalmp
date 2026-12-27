@@ -1,5 +1,5 @@
 import { local } from "./time";
-import { fixed } from "./ui";
+import { fixed, rangeLabel, type SoilRange } from "./ui";
 import { duration as elapsed } from "./diagnostics";
 type Quality = {
   state: string;
@@ -48,6 +48,7 @@ type Sensor = {
   profile: { version: number; provisional: boolean };
   plate?: string;
   percent?: number;
+  calibration_range?: SoilRange;
   continuous_s?: number;
   lower_bound?: boolean;
 } & Partial<Record<"10m" | "1h" | "6h" | "24h", Period>>;
@@ -390,7 +391,11 @@ export function renderSites(
           (soil ? "Relative soil moisture" : "Rain plate") +
             (v.profile.provisional ? " (provisional)" : ""),
           v.percent != null
-            ? v.percent.toFixed(1) + "%"
+            ? v.percent.toFixed(1) +
+                "%" +
+                (v.calibration_range?.clamped
+                  ? " · " + rangeLabel(v.calibration_range.status)
+                  : "")
             : (v.plate ?? label(v.state)),
         );
         if (v.continuous_s != null && v.plate === "Wet")

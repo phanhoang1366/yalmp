@@ -8,9 +8,9 @@ See [node maintenance](maintenance.md) for the local CLI, interval and assessmen
 
 Use [Experiments](experiments.md) to record physical actions, independent references and timed observations. Both builds include the API and [migration 007](migrations/007.sql). Recording uses the same administrator allowlist as maintenance.
 
-Open a completed or aborted experiment to [analyze observations and download the results](analysis.md). Analysis runs on demand.
+Open a completed or aborted experiment to [analyze observations and download the results](analysis.md). Analysis 1.2 identifies interrupted observations, calibration limits, reference sources and inherited warnings. Administrators can append a dated clarification. These additions need no database migration or configuration change.
 
-Open [Site assessment](warning-dashboard.md) for live decisions, evidence, eligible timers, recorded scores and transition explanations. Both builds record compact live samples every five seconds. Migration 006 starts history at upgrade. Earlier transitions remain inspectable. The guide includes storage estimates and a controlled demonstration.
+Open [Site assessment](warning-dashboard.md) for live decisions, evidence, eligible timers, recorded scores and transition explanations. Administrators can [reset an elevated warning](warning-dashboard.md#reset-a-warning-during-maintenance) only during full site maintenance. Both builds record compact live samples every five seconds. Migration 006 starts history at upgrade. Earlier transitions remain inspectable. The guide includes storage estimates and a controlled demonstration.
 
 See [experimental site assessment](assessment.md) for optional site membership, installation references, feature definitions and the adjustable platform procedure.
 

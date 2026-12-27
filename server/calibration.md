@@ -45,7 +45,13 @@ Relative soil moisture is the normalized electrical response between these refer
 percent = clamp(100 × (filtered − dry_adc) / (wet_adc − dry_adc), 0, 100)
 ```
 
-For instance, a median of 2265 counts yields 50%. A median of 1250 counts yields 100% with an outside-reference warning. An invalid sample has no percentage. The scale does not measure volumetric or gravimetric water content. Soil type, packing and installation can change the response.
+The checked-in Duo example uses provisional air and water references of 3260 and 1270 ADC, version 1. Check **Node details → Calibration** for the profile actually in service. A median of 2265 counts yields 50%. Exactly 1270 is **At wet reference**. At 1250 the response still reads 100% and the dashboard says **Beyond wet reference**. The latter reading is clamped. The dry end behaves analogously at 0%. A stable ADC outside the references can still be valid. Neither endpoint confirms saturation, volumetric water content or gravimetric water content.
+
+Node JSON separates `soil.quality`, `soil.raw_range` and `soil.range`. The latter gives `input_adc`, `status` and `clamped` for the filtered input. Use the accompanying derived profile for node, sensor, version, effective time, provisional flag and endpoints. Possible statuses are `within_range`, `at_dry_reference`, `at_wet_reference`, `beyond_dry_reference`, `beyond_wet_reference`, `calibration_unavailable` and `invalid_input`. Missing calibration leaves the ADC available. Invalid configuration files still fail validation.
+
+The site soil evidence includes `calibration_range`. The bounded level and its wetting trend still drive the original scoring model. Further ADC changes beyond a limit may contribute zero change to that trend. Any future change to scoring there needs independently characterized probe response and a separate policy review.
+
+History inspection uses the revisions effective at the recorded times. ADC charts draw dashed references only within the displayed scale, from the first to the last plotted bucket of each revision. Inspect individual points for endpoints and status. A bucket may include other readings beyond the references even when its displayed percentage extrema are tied. Historical versions must remain in the configured file.
 
 | MH-RD plate | ADC counts |
 |---|---:|

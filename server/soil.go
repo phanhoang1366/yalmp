@@ -16,14 +16,16 @@ const (
 )
 
 type soilSignal struct {
-	Filtered     *int   `json:"filtered"`
-	Quality      string `json:"quality"`
-	Samples      int    `json:"samples"`
-	Required     int    `json:"required"`
-	Span         int64  `json:"span_ms"`
-	Period       int64  `json:"period_ms"`
-	Disturbances int    `json:"disturbances"`
-	Swing        int    `json:"swing_counts"`
+	Range        *calibration.SoilRange `json:"range,omitempty"`
+	RawRange     string                 `json:"raw_range,omitempty"`
+	Filtered     *int                   `json:"filtered"`
+	Quality      string                 `json:"quality"`
+	Samples      int                    `json:"samples"`
+	Required     int                    `json:"required"`
+	Span         int64                  `json:"span_ms"`
+	Period       int64                  `json:"period_ms"`
+	Disturbances int                    `json:"disturbances"`
+	Swing        int                    `json:"swing_counts"`
 }
 
 type soilReading struct {

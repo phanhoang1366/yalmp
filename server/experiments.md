@@ -2,7 +2,7 @@
 
 For completed and aborted runs see [Results and export](analysis.md). New board runs can optionally record a height uncertainty in millimetres. This applies to measured heights only. New runs also retain available sensor capability flags alongside each participant.
 
-The [template audit](analysis-audit.md) covers the C.3.2.3.1.1 changes. An active run supplies its template ID to [experimental notifications](notifications.md) if separately enabled. Starting a run never enables delivery. Runs already in progress keep the plan and timers saved at start.
+The [template audit](analysis-audit.md) covers reference requirements for all nine procedures. An active run supplies its template ID to [experimental notifications](notifications.md) if separately enabled. Starting a run never enables delivery. Runs already in progress keep the plan and timers saved at start.
 
 ## Upgrade and check
 
@@ -21,11 +21,11 @@ Choose the site, template and participating nodes. Review connectivity, calibrat
 | Template | Procedure |
 |---|---|
 | EXP-01 · Stationary stability | Check the baselines, keep the mount and sensors still, and mark unexpected disturbances. Set 30 minutes or extend for an overnight run. Finish manually after the timer. |
-| EXP-02 · Static inclination | Measure the pivot distance along the board. Position at each target, enter the independently measured angle or height and confirm. Wait through settling and observation. Press **Leave position** before touching the mount again. Repeat 0°, 1°, 2°, 3°, 5°, 2°, 0°. |
+| EXP-02 · Static inclination | Enter the actual angle, or a vertical rise if you measured the pivot distance. Leave the reference blank for an observation without a comparison. Confirm, wait through settling and observation, then press **Leave position** before touching the mount again. |
 | EXP-03 · Disturbance rejection | Press a tap, vibration or handling button once per physical action. Pair **Start disturbance** with **End disturbance** for sustained vibration. Mark the return to stability. |
 | EXP-04 · Progressive inclination | Aim for 0° through 3° in 0.5° increments one minute apart. Leave the previous position before adjusting, then confirm the actual reference. Hold the last position for two minutes. Deviations from the suggested schedule are allowed. |
 | EXP-05A · Rain plate | Start dry, try one, three and five droplets, then mostly wet and drying conditions. Choose **Applied 1 drop** or the equivalent button only when that quantity was applied. Alternatively, enter the actual count and press **Confirm action**. A blank count records the action alone. Zero is a valid count. Finish each step before changing the plate. Droplet counts cannot establish rainfall intensity. |
-| EXP-05B · Soil response | Record the starting mass, insertion depth and description if known. Confirm cumulative additions, suggested at 0–50 mL in 10 mL increments. Adjust the amount or skip a target. Hold depth steady. Cumulative water alone cannot establish volumetric water content. Calibration remains unchanged. |
+| EXP-05B · Soil response | Enter mass and depth if known. Describe initial moisture, soil and whether the probe stayed fixed. Confirm the cumulative water added, including zero if known. Leave an unknown amount blank. Record mixing or reinsertion in the notes. Cumulative water alone cannot establish water content by mass or volume. |
 | EXP-06 · Combined response | Mark stable conditions, impact, wetting, inclination changes, hold, return and recovery independently. Use a numerical marker for the actual angle. A suggested action label records no measured reference. Continue regardless of warning behaviour. |
 | EXP-07 · Fault tolerance | Perform each fault and restoration manually. Record the intended interruption before stopping a service. After recovery add a retrospective note about anything that happened while the recorder was unavailable. Buttons have no device, service or maintenance effects. |
 | CUSTOM · Free-form | Name the run. Enter named actions or measurements with units, optionally targeting a participant. Record observations in notes. |
@@ -41,8 +41,14 @@ The list links to past and active experiments. Use **All sites** to find a run f
 * All persisted times are UTC Unix milliseconds from the server. The action time is captured at HTTP handler entry, before database work. It includes human reaction, browser and network delay. Record physical actions as closely as possible to the press. No browser clock, MQTT receipt, scheduled time or warning transition substitutes for confirmation. A stopped collector cannot receive actions. A retrospective note carries its own later receipt time.
 * A step starts when the previous one closes, or at experiment start. Its initial adjustment interval ends at confirmation. Settling runs from `confirmed_at` to `observe_from`. The stable interval is **[observe_from, observe_until)**. Static defaults are 10 s settling and 50 s observation. Earlier departure clips these boundaries. Departure during settling produces zero observation duration. A late departure leaves the original timed end intact. Open-ended holds end at manual departure. EXP-01 begins observing on start. EXP-04 offsets are suggestions relative to start.
 * Timers use the last server time plus elapsed browser time between refreshes. Persisted deadlines survive both browser and server restarts. Expiry never advances a step, records a movement or establishes data availability. Mark the departure **before** adjusting the board. An unmarked early movement cannot be recovered automatically.
-* Start horizontal. Measure vertical rise at distance `L` along the rigid board from the pivot. For 0–90°, `h = L × sin(θ × π / 180)` and `θ = asin(h / L) × 180 / π`. The default L is 300 mm. At 1° the rise is about 5.24 mm. Preserve the entered number and unit and use the unrounded derived angle for comparisons. The calculator assumes negligible board flex and a fixed pivot.
+* Start horizontal. Measure vertical rise at distance `L` along the rigid board from the pivot. For 0–90°, `h = L × sin(θ × π / 180)` and `θ = asin(h / L) × 180 / π`. With L of 300 mm a 1° rise is about 5.24 mm. The calculator assumes negligible board flex and a fixed pivot. Leave the distance blank to use direct angles only.
 * Check for a **Recorded** receipt and the event in the timeline. On an uncertain save, reconnect and check the timeline before repeating. The page never queues a physical confirmation for later automatic replay. Record a retrospective note if needed.
+
+## Reference sources and later clarifications
+
+Choose **Measured** for an independent measurement and **Estimated** for an approximation. Leave a number blank for **Unknown** or explicitly select **Not applicable**. A typed zero is a numeric value. **Unspecified** preserves the uncertainty about a number's origin. Suggested targets remain separate from confirmations. The initial moisture field accepts a qualitative description such as “damp” or “unknown”.
+
+For an existing completed or aborted run, an administrator can open **Add retrospective clarification**, explain the uncertainty and select **Append note**. For example, “The recorded 500 g was a placeholder. The actual initial mass was unknown.” The timeline and regenerated reports keep the later receipt time and the original value. This never changes a confirmation, observation interval, numeric result or warning decision. Download a new set of files after appending a note because the data ID changes.
 
 ## History, provenance and retention
 
@@ -65,6 +71,10 @@ All paths are relative to `/api/v1`. Read endpoints follow the dashboard's exist
 | GET `experiments/12?limit=25` | Run, steps, configuration, history availability, events, server time and access. For either list, pass the returned cursor as `before`. Limits are 1–100. |
 | POST `experiments` | Create a run using `request_id` and `start`. Omitted participants default to the configured members. |
 | POST `experiments/12/events` | Send `request_id`, the current run `revision` and `event`. Returns the committed ID, revision and receipt time. |
+
+Optional `soil_mass_source`, `depth_source` and `length_source` accompany `soil_mass_g`, `depth_mm` and `length_mm`. Use `initial_moisture` for a short description. On a confirmation or marker, use `provenance`. Values `measured` and `estimated` require a number. Values `unknown` and `not_applicable` require omission of both value and unit. For example, `{"type":"confirm","step":2,"provenance":"unknown"}` records a confirmed step without inventing a reference. A soil confirmation with `"value":0,"unit":"mL","provenance":"measured"` records a measured zero.
+
+Omitting provenance preserves compatibility. Legacy clients that omit both board length and its source still get a suggested 300 mm distance. New clients can explicitly send `"length_source":"unknown"`. A closed run accepts only a `retrospective` event containing a nonempty `notes` field. The same revision, idempotency, time ordering and administrator checks apply. It appends a `clarification` event and advances the revision while preserving the original run document.
 
 Example bodies for a start and its first confirmation follow. Use a fresh 12–64 character identifier for each independent request. Repeat the identical body and identifier only to recover the same receipt.
 

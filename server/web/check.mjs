@@ -252,7 +252,7 @@ try {
         );
         assert.match(
           await page.locator("#current").innerText(),
-          /Outside reference range/,
+          /100\.0 % Beyond wet reference/,
         );
         await page.locator("#diag-Calibration summary").click();
         assert.match(
@@ -344,7 +344,7 @@ try {
           else await page.mouse.move(x, bounds.y + 100);
           assert.match(
             await page.locator("#history output").innerText(),
-            /Raw 1976 counts.*Filtered 2455 counts/,
+            /Raw 1976 counts · Calibration unavailable.*Filtered 2455 counts · Calibration unavailable/,
           );
           await plot.press("Escape");
           for (let i = 0; i < 7; i++) await plot.press("ArrowRight");

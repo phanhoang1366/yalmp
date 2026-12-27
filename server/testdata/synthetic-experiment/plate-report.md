@@ -107,7 +107,7 @@ Measurements available · 471 stored observations
 
 Scoring laboratory-v1 v1
 
-Confirmed transitions · 0 · Highest recorded state · NORMAL
+Initial state · NORMAL (start snapshot). New transitions · 0. Highest recorded · NORMAL. Highest newly entered · None. Final state · NORMAL.
 
 ## Delivery and data completeness
 
@@ -130,6 +130,6 @@ Confirmed transitions · 0 · Highest recorded state · NORMAL
 - Recorded warnings retain their original policy. Assessment quality durations cover at most five seconds after each snapshot. Gaps remain unknown.
 - Expected counts use the observation duration. Exclusions include adjustment, settling, readings after the deadline and invalid samples within the interval.
 
-Analysis 1.1 · cutoff 2026-12-20 19:35:00.000 +07:00 · generated 2026-12-20 19:35:01.000 +07:00 · Asia/Ho_Chi_Minh
+Analysis 1.2 · cutoff 2026-12-20 19:35:00.000 +07:00 · generated 2026-12-20 19:35:01.000 +07:00 · Asia/Ho_Chi_Minh
 
-Data ID 2135b7e127f650111c15c213e5ab3d72f4073b6e7bce2e97838948c82fb60c7a
+Data ID ede50fa8f37e0f5c2b57703cb07feaef6d84181633fea2faa052ae83396c8ff9

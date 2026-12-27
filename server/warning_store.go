@@ -53,6 +53,7 @@ type warningChange struct {
 	policy warningPolicy
 	kind   string
 	before noticeState
+	reset  *warningReset
 }
 
 func (c warningChange) save(ctx context.Context, tx *sql.Tx) error {
@@ -70,7 +71,10 @@ func (c warningChange) save(ctx context.Context, tx *sql.Tx) error {
 			"scoring_version": v.Result.Version, "previous_state": c.old.State, "state": v.State, "previous_quality": c.old.Quality,
 			"quality": v.Quality, "assessment_quality": v.Result.Quality, "previous_assessment_quality": c.old.AssessmentQuality, "previous_policy": c.old.Policy,
 			"reasons": v.Reasons, "blocked": v.Blocked, "summary": summary, "last_evidence_at": v.LastEvidence}
-		if v.Confirmed != nil {
+		if c.reset != nil {
+			detail["reset"] = c.reset
+			detail["previous_required_sources"] = c.old.Origins
+		} else if v.Confirmed != nil {
 			detail["candidate"] = v.Confirmed
 			detail["assessment"] = v.Result
 			detail["movement"] = v.Motion
@@ -84,7 +88,7 @@ func (c warningChange) save(ctx context.Context, tx *sql.Tx) error {
 		if e != nil {
 			return e
 		}
-		if v.Confirmed != nil {
+		if c.kind == "transition" {
 			v.Transition, e = res.LastInsertId()
 			if e != nil {
 				return e

@@ -126,7 +126,16 @@ func (a *app) calibrateLatest(ctx context.Context, tx *sql.Tx, node string, r ob
 		if sensor == "soil" {
 			filter := a.intervals[node].soilFilter(true, since)
 			s := soilSignal{Quality: "insufficient", Required: soilWindow, Swing: soilSwing, Period: filter.period}
-			err := a.soilRows(ctx, tx, node, &filter, at, at+1, func(_ soilReading, signal soilSignal, _ *calibration.Profile) { s = signal })
+			err := a.soilRows(ctx, tx, node, &filter, at, at+1, func(row soilReading, signal soilSignal, profile *calibration.Profile) {
+				s = signal
+				if row.raw != nil {
+					s.RawRange = profile.SoilRange(float64(*row.raw)).Status
+				}
+				if s.Filtered != nil {
+					d := profile.SoilRange(float64(*s.Filtered))
+					s.Range = &d
+				}
+			})
 			if err != nil {
 				return err
 			}

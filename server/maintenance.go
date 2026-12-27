@@ -24,8 +24,12 @@ var invalidMaintenance = errors.New("use 1h, 6h, 12h, 24h or indefinite and a si
 var unknownNode = errors.New("unknown node")
 var changedMaintenance = errors.New("maintenance changed, refresh the node")
 
+func validReason(reason string) bool {
+	return utf8.ValidString(reason) && utf8.RuneCountInString(reason) <= 160 && strings.IndexFunc(reason, unicode.IsControl) < 0
+}
+
 func (input maintenanceInput) validate(t int64) (*int64, error) {
-	if !utf8.ValidString(input.Reason) || utf8.RuneCountInString(input.Reason) > 160 || strings.IndexFunc(input.Reason, unicode.IsControl) >= 0 {
+	if !validReason(input.Reason) {
 		return nil, invalidMaintenance
 	}
 	if input.Duration == "indefinite" {

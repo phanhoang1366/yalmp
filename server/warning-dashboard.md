@@ -66,6 +66,17 @@ Follow **View assessment** on Overview, or open `/#site/lab-01` using a configur
 * Point bars share a 100-point scale. Inclination and trend use the selected pair. Soil level and wetting trend use the same selected soil source. Older decisions with only a combined soil contribution retain that value. The display never redistributes missing points. Surface wetness measures time on a wet plate. Relative soil moisture depends on its calibration references.
 * Open each monitoring node to see sensor support, feature quality, acquisition times, baseline and available calibration details. A reporting node need not win a feature. Disagreement appears only for comparisons recorded by the backend. Follow the node ID for its measurements, ADC comparison and maintenance controls.
 
+## Reset a warning during maintenance
+
+If **Recovery blocked** reports a changed baseline, first check whether the original reference was intentionally replaced. A near-zero angle relative to a new baseline says nothing about displacement from the old one. For a recovery test, preserve the original baseline.
+
+1. Sign in as a [maintenance administrator](maintenance.md). In **Node details**, start maintenance for every configured member of the site, including offline and portable nodes. Finish any planned work on the mounts and baselines.
+2. Open **Site assessment**, select the site and wait for **Monitoring is paused for maintenance**. For WATCH, WARNING or CRITICAL, expand **Reset warning assessment** below **Assessment details**.
+3. Verify the site and level, enter the reason, tick the confirmation and choose **Confirm reset**. Check **Awaiting assessment** and the **Administrative reset** entry under **Warning transitions**. If the request was interrupted, check history before retrying.
+4. End maintenance on each node when ready. Allow the observation windows to refill and the usual confirmation timers to run. With the laboratory defaults, NORMAL requires 30 eligible seconds after all clearance checks pass. Fresh evidence can also trigger another warning.
+
+Reset is unavailable for stale evaluations, partial maintenance, NORMAL and UNASSESSED. Starting or ending maintenance alone keeps the previous warning. [Reset details and API](warnings.md#administrative-reset) cover the audit record and concurrency checks.
+
 ## Historical provenance
 
 The solid trace shows complete SAI values recorded by the live evaluator. The dashed trace shows partial observed points. Gaps indicate missing samples or unavailable scores. The lines also break at policy changes. Use touch, hover or focus the plot and press arrow keys, Home or End to inspect samples and confirmed transitions.

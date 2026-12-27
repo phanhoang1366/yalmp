@@ -128,6 +128,7 @@ func currentStream(rows []saiReading, cal *calibration.Profile, since int64) []s
 
 func (p saiProfile) soilEvidence(rows []soilReading, cal *calibration.Profile, filter soilFilter, t int64) saiFeature {
 	level := missingMetric("S_level", "insufficient")
+	var diagnostic calibration.SoilRange
 	var points []saiPoint
 	for _, x := range rows {
 		at := x.at - x.age
@@ -142,6 +143,7 @@ func (p saiProfile) soilEvidence(rows []soilReading, cal *calibration.Profile, f
 			continue
 		}
 		value := cal.RelativeSoil(*signal.Filtered)
+		diagnostic = cal.SoilRange(float64(*signal.Filtered))
 		level.measure(value, p.Curves["S_level"])
 		points = appendSAI(points, saiPoint{at, x.seen, value}, int64(p.EnvGap*float64(filter.step)))
 	}
@@ -151,6 +153,7 @@ func (p saiProfile) soilEvidence(rows []soilReading, cal *calibration.Profile, f
 	}
 	f := p.soilFeature(level, trend, cal)
 	if level.Available {
+		f.Range = &diagnostic
 		f.clock = environmentClock(filter.last, filter.step, cal.Version)
 	}
 	return f

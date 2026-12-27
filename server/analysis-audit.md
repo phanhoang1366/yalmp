@@ -1,4 +1,22 @@
-# Experiment results audit · C.3.2.3.1.1
+# Experiment results audit · C.3.2.3.1.2
+
+## Reference requirements
+
+The recorder already accepted an omitted soil mass. Numeric entries lacked a source, and a missing pivot distance selected a default. Blank and estimated measurements therefore needed explicit representation. Three analysis defects affected interpretation. A missing channel could produce a retention warning, a delayed threshold crossing could span a power interruption, and a zero timestamp difference looked like a resolved latency. Bounded relative response and negative variation reduction are expected mathematical behaviour.
+
+| Template | Required to interpret the observation | Information that may be absent |
+|---|---|---|
+| EXP-01 | Timed hold and eligible observations for each statistic | Mounting details and independent angle. Inclination still needs a compatible baseline. |
+| EXP-02 | Confirmed position and time. Height conversion requires a positive pivot distance and valid rise. | A direct angle needs neither height nor length. Unreferenced holds retain spread and mean without error estimates. |
+| EXP-03 | Action label or paired disturbance markers | Magnitude and force. A tap can be purely qualitative. |
+| EXP-04 | Actual confirmation times and observed plateau means for progression | Confirmed angle. Scheduled targets supply no reference. Matched rates need three positions in the same source group. |
+| EXP-05A | Confirmation of the physical action | Droplet count or volume. Keep qualitative conditions in the step or its note. A suggested count has a separate confirmation. |
+| EXP-05B | Confirmed observation window | Initial mass, initial moisture, depth and cumulative water. A blank amount has no position on the water axis. Known cumulative amounts remain nondecreasing across blanks. |
+| EXP-06 | Physical action markers and archived decisions for their respective comparisons | Exact applied quantities. Action names alone provide no measured angles. |
+| EXP-07 | A recorded interruption and restoration to bound downtime | Exact outage times during a recorder outage. Describe uncertain timing in a retrospective note. |
+| CUSTOM | Named run and labelled action | Numeric value. If supplied it needs a unit. Describe removal, mixing and reinsertion in separate markers. |
+
+Site membership, the current step, valid units and ranges, timing and administrative access still apply. Recorded observations cannot distinguish the effects of water, soil composition, packing, probe placement and disturbance by themselves. A fixed probe and a reinserted probe are different experimental conditions.
 
 ## Why the droplet counts were blank
 

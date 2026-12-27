@@ -2,7 +2,7 @@
 
 ## Objective
 
-Compare each accelerometer’s relative inclination with independent reference positions.
+Summarize relative inclination at each position and compare it with available references.
 
 ## Experimental setup
 
@@ -13,7 +13,7 @@ EXP-02 v1 · Run 1 · lab-01 · completed
 - duo-s-01 · installation board-1 · baseline 2 · plate calibration v1 · soil calibration v1
 - iphone6s-01 · installation board-1 · baseline 1
 - Planned observation · 50 s after 10 s settling
-- Pivot distance 300 mm. Only confirmed observation intervals contribute to comparisons.
+- Pivot distance · 300 mm (suggested). Estimated and unspecified references give indicative deviations only.
 - Adjustment and 10 s of planned settling are excluded.
 - Operator notes · Synthetic test fixture only.
 
@@ -22,17 +22,17 @@ EXP-02 v1 · Run 1 · lab-01 · completed
 | Local time | Action |
 |---|---|
 | 19:35:00.000 | Experiment started |
-| 19:35:01.000 | Confirmed step · Position 1 · entered 2° |
+| 19:35:01.000 | Confirmed step · Position 1 · entered 2° (source unspecified) |
 | 19:35:16.000 | Finished observation · Position 1 · ended early |
-| 19:35:18.000 | Confirmed step · Position 2 · entered 1° |
+| 19:35:18.000 | Confirmed step · Position 2 · entered 1° (source unspecified) |
 | 19:35:29.000 | Experiment completed · Position 2 · ended early |
 
 ## Reference conditions
 
 | Step | Status | Suggested | Confirmed | Observation interval |
 |---|---|---|---|---|
-| Position 1 | completed | 0° | 2° | 19:35:11.000 – 19:35:16.000 |
-| Position 2 | completed | 1° | 1° | 19:35:28.000 – 19:35:29.000 |
+| Position 1 | completed | 0° | 2° (source unspecified) | 19:35:11.000 – 19:35:16.000 |
+| Position 2 | completed | 1° | 1° (source unspecified) | 19:35:28.000 – 19:35:29.000 |
 
 ## Measurement results
 
@@ -40,12 +40,12 @@ Partial measurements · 18 stored observations
 
 ### Inclination by position
 
-| Step | Confirmed ° | Node | Samples | Mean ° | SD ° | Coverage % |
+| Step | Reference | Node | Samples | Mean ° | SD ° | Coverage % |
 |---|---|---|---|---|---|---|
-| 1 | 2.000 | duo-s-01 | 5 | 2.000 | 0.000 | 100.0 |
-| 1 | 2.000 | iphone6s-01 | 5 | 2.000 | 0.071 | 100.0 |
-| 2 | 1.000 | duo-s-01 | 1 | 2.000 | — | 100.0 |
-| 2 | 1.000 | iphone6s-01 | 1 | 2.000 | — | 100.0 |
+| 1 | 2° (source unspecified) | duo-s-01 | 5 | 2.000 | 0.000 | 100.0 |
+| 1 | 2° (source unspecified) | iphone6s-01 | 5 | 2.000 | 0.071 | 100.0 |
+| 2 | 1° (source unspecified) | duo-s-01 | 1 | 2.000 | — | 100.0 |
+| 2 | 1° (source unspecified) | iphone6s-01 | 1 | 2.000 | — | 100.0 |
 
 ### Inclination error
 
@@ -62,10 +62,10 @@ Partial measurements · 18 stored observations
 
 | Node | Weighting | Count | Bias ° | MAE ° | RMSE ° | Max absolute ° |
 |---|---|---|---|---|---|---|
-| duo-s-01 | equal steps | 2 | 0.500 | 0.500 | 0.707 | 1.000 |
-| duo-s-01 | samples | 6 | 0.167 | 0.167 | 0.408 | 1.000 |
-| iphone6s-01 | equal steps | 2 | 0.500 | 0.520 | 0.709 | 1.000 |
-| iphone6s-01 | samples | 6 | 0.167 | 0.200 | 0.412 | 1.000 |
+| duo-s-01 | equal steps · unspecified | 2 | 0.500 | 0.500 | 0.707 | 1.000 |
+| duo-s-01 | samples · unspecified | 6 | 0.167 | 0.167 | 0.408 | 1.000 |
+| iphone6s-01 | equal steps · unspecified | 2 | 0.500 | 0.520 | 0.709 | 1.000 |
+| iphone6s-01 | samples · unspecified | 6 | 0.167 | 0.200 | 0.412 | 1.000 |
 
 ### Observation intervals
 
@@ -89,14 +89,20 @@ Partial measurements · 18 stored observations
 | iphone6s-01 | Vibration starts | 0 events | Stored counter deltas |
 | iphone6s-01 | Vibration active | 0.000 s | Estimated using nominal periods |
 
+## Site assessment
+
+Scoring laboratory-v1 v1
+
+Initial state · Unknown. New transitions · 0. Highest recorded · Unknown. Highest newly entered · None. Final state · Unknown.
+
 ## Delivery and data completeness
 
 | Stream | Stored | Valid | Expected ≈ | Coverage % | Median delay (ms) |
 |---|---|---|---|---|---|
 | duo-s-01 · MOT | 9 | 9 | 29 | 31.034 | 80.0 |
-| duo-s-01 · ENV · No history or capability unknown | 0 | 0 | 6 | — | — |
+| duo-s-01 · ENV · Configured environmental stream unavailable | 0 | 0 | 6 | — | — |
 | iphone6s-01 · MOT | 9 | 9 | 29 | 31.034 | 80.0 |
-| iphone6s-01 · ENV · No history or capability unknown | 0 | 0 | 6 | — | — |
+| iphone6s-01 · ENV · Capability metadata unavailable at start | 0 | 0 | 6 | — | — |
 
 ## Limitations
 
@@ -113,8 +119,8 @@ Partial measurements · 18 stored observations
 - Signed delay is server receipt minus envelope time. Delivery P95 uses nearest rank with at least 20 observations. Device clocks and manual timing add uncertainty.
 - Recorded warnings retain their original policy. Assessment quality durations cover at most five seconds after each snapshot. Gaps remain unknown.
 - Expected counts use the observation duration. Exclusions include adjustment, settling, readings after the deadline and invalid samples within the interval.
-- Angle error is measured minus confirmed degrees. Equal-step RMSE uses the mean of plateau mean squares. Repeatability uses separate plateau means.
+- Deviation is the observed angle minus the entered reference. Aggregate errors use separate groups by source. Estimated and unspecified references give indicative deviations only.
 
-Analysis 1.1 · cutoff 2026-12-20 19:35:00.000 +07:00 · generated 2026-12-20 19:35:01.000 +07:00 · Asia/Ho_Chi_Minh
+Analysis 1.2 · cutoff 2026-12-20 19:35:00.000 +07:00 · generated 2026-12-20 19:35:01.000 +07:00 · Asia/Ho_Chi_Minh
 
-Data ID b0c4ebe85836ae736f3c9a58e5f1516c6ac6367d8e533f253e151567e5ec3b54
+Data ID a79843f78e035e01b8d497071258b03304e8802b33a57f293b2c11fc13228b11

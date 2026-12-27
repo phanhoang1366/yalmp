@@ -17,6 +17,10 @@ type warningRig struct {
 	end      int64
 }
 
+func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) error {
+	return w.evaluateWithClock(ctx, a, func() time.Time { return t })
+}
+
 func buildRig(t *testing.T, name string, end int64) *warningRig {
 	t.Helper()
 	a := lab(t)

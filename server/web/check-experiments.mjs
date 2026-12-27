@@ -7,7 +7,16 @@ export async function checkExperiments(page, origin, check) {
   const wait = async (selector, text) =>
     page.locator(selector).getByText(text).first().waitFor();
   const start = async (template) => {
-    await page.locator("#expStart select").selectOption(template);
+    await page
+      .locator("#expStart select[name=template]")
+      .selectOption(template);
+    if (template === "EXP-02") {
+      await page.fill("#expStart input[name=length_mm]", "300");
+      await page.selectOption(
+        "#expStart select[name=length_source]",
+        "measured",
+      );
+    }
     await page.locator("#expStart input[name=name]").fill("<img src=x> board");
     await click("Start experiment");
     await wait("#expIntro", "<img src=x> board");
@@ -77,7 +86,8 @@ export async function checkExperiments(page, origin, check) {
     await input.fill(String(v));
     await wait("#expConfirm", h + " mm");
   }
-  await page.locator("#expConfirm select").selectOption("mm");
+  await page.locator("#expConfirm select[name=unit]").selectOption("mm");
+  await page.selectOption("#expConfirm select[name=provenance]", "estimated");
   await input.fill("301");
   await wait("#expConfirm", "Outside the board");
   assert(!(await input.evaluate((n) => n.validity.valid)));
@@ -162,12 +172,22 @@ export async function checkExperiments(page, origin, check) {
   await page.locator("#expConfirm input[name=value]").fill("0");
   await click("Confirm action");
   await wait("#expIntro", "Confirmed 0 mL");
+  await click("Finish step");
+  await wait("#expIntro", "Step 2 of 6");
+  await click("Confirm action");
+  await wait("#expIntro", "Confirmed action · Unknown");
   await page
     .locator("#expControls summary")
     .filter({ hasText: "Finish or abort" })
     .click();
   await click("Abort experiment");
   await wait("#expIntro", "aborted");
+  await wait("#expResults", "Initial soil mass · Unknown");
+  await page.getByText("Add retrospective clarification").click();
+  await page.fill("#expClarify textarea", "Actual mass unknown <synthetic>");
+  await click("Append note");
+  await wait("#expResults", "Actual mass unknown <synthetic>");
+  assert.equal(await page.locator("#expResults synthetic").count(), 0);
   await page.locator("#expBack").click();
   await start("EXP-05A");
   await click("Applied 0 drops");

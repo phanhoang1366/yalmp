@@ -30,6 +30,7 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/experiments", a.writeExperiment)
 	mux.HandleFunc("POST /api/v1/experiments/{id}/events", a.writeExperiment)
 	mux.HandleFunc("GET /api/v1/warnings", a.currentWarnings)
+	mux.HandleFunc("POST /api/v1/warnings/{site}/reset", a.resetWarningHTTP)
 	mux.HandleFunc("GET /api/v1/warnings/history", a.warningHistory)
 	mux.HandleFunc("GET /api/v1/warnings/timeline", a.warningTimeline)
 	mux.HandleFunc("GET /api/v1/events", a.events)
@@ -188,23 +189,26 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 var channels = map[string]string{"peak_g": "MOT", "rms_g": "MOT", "roll_deg": "MOT", "pitch_deg": "MOT", "pressure_hpa": "ENV", "light_lux": "ENV", "temperature_c": "ENV", "humidity_percent": "ENV", "rain_raw": "ENV", "soil_raw": "ENV", "latitude_deg": "POS", "longitude_deg": "POS", "altitude_m": "POS", "horizontal_accuracy_m": "POS", "satellites": "POS", "hdop": "POS", "fix_quality": "POS", "battery_pct": "HEALTH"}
 
 type bucket struct {
-	Pairs       []soilPair `json:"pairs,omitempty"`
-	Break       bool       `json:"break,omitempty"`
-	Steps       []step     `json:"steps,omitempty"`
-	Version     int        `json:"profile_version,omitempty"`
-	Outside     bool       `json:"out_of_range,omitempty"`
-	LowAt       *int64     `json:"low_at,omitempty"`
-	HighAt      *int64     `json:"high_at,omitempty"`
-	ImpactAt    *int64     `json:"impact_at,omitempty"`
-	VibrationAt *int64     `json:"vibration_at,omitempty"`
-	At          int64      `json:"at"`
-	End         int64      `json:"end"`
-	Low         *float64   `json:"low"`
-	High        *float64   `json:"high"`
-	Impacts     int64      `json:"impacts"`
-	Vibrations  int64      `json:"vibrations"`
-	Missing     int        `json:"missing"`
-	Suspect     int        `json:"suspect"`
+	Soil        *soilReferences `json:"soil_references,omitempty"`
+	LowRange    string          `json:"low_range,omitempty"`
+	HighRange   string          `json:"high_range,omitempty"`
+	Pairs       []soilPair      `json:"pairs,omitempty"`
+	Break       bool            `json:"break,omitempty"`
+	Steps       []step          `json:"steps,omitempty"`
+	Version     int             `json:"profile_version,omitempty"`
+	Outside     bool            `json:"out_of_range,omitempty"`
+	LowAt       *int64          `json:"low_at,omitempty"`
+	HighAt      *int64          `json:"high_at,omitempty"`
+	ImpactAt    *int64          `json:"impact_at,omitempty"`
+	VibrationAt *int64          `json:"vibration_at,omitempty"`
+	At          int64           `json:"at"`
+	End         int64           `json:"end"`
+	Low         *float64        `json:"low"`
+	High        *float64        `json:"high"`
+	Impacts     int64           `json:"impacts"`
+	Vibrations  int64           `json:"vibrations"`
+	Missing     int             `json:"missing"`
+	Suspect     int             `json:"suspect"`
 }
 
 func (a *app) history(w http.ResponseWriter, r *http.Request) {

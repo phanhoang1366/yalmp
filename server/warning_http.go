@@ -13,7 +13,18 @@ func (a *app) currentWarnings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "warning evaluator unavailable", 503)
 		return
 	}
-	reply(w, a.warningResponse(svc.published.Load(), now()), nil)
+	snap, t := svc.published.Load(), now()
+	response := a.warningResponse(snap, t)
+	if a.admin.authorized(r) && response["error"] == "" {
+		tokens := map[string]string{}
+		for _, s := range a.inventory.Sites {
+			if token := snap.resetToken(s, t); token != "" {
+				tokens[s.ID] = token
+			}
+		}
+		response["reset_tokens"] = tokens
+	}
+	reply(w, response, nil)
 }
 
 func (a *app) warningResponse(snap *warningSnapshot, t int64) object {
@@ -68,11 +79,14 @@ func (a *app) warningHistory(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid site, kind, limit or before", 400)
 		return
 	}
-	sqlText := `SELECT e.id,e.at,e.kind,e.policy,e.detail,
+	// Keep operator identities and free text out of the reader-facing log.
+	sqlText := `SELECT e.id,e.at,e.kind,e.policy,
+		CASE WHEN ? OR e.detail->'reset' IS NULL THEN e.detail
+		 ELSE json_remove(e.detail,'$.reset.actor','$.reset.reason') END,
 		(SELECT json_object('id',n.id,'status',n.status,'attempts',n.attempts,'delivered',n.delivered,'error',n.error)
 		FROM notifications n WHERE n.transition_id=e.id LIMIT 1)
 		FROM warning_events e WHERE e.site=? AND e.id<?`
-	args := []any{site, before}
+	args := []any{a.admin.authorized(r), site, before}
 	if kind != "all" {
 		sqlText += " AND kind=?"
 		args = append(args, kind)

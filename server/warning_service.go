@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -27,9 +28,10 @@ type warningSnapshot struct {
 	failure string
 }
 
-// The scheduler is the sole owner of mutable timers. HTTP readers only
-// access immutable snapshots published after the corresponding commit.
+// Serialize the evaluator and explicit administrative resets from snapshot
+// selection through publication. Readers only see committed snapshots.
 type warningService struct {
+	writeMu      sync.Mutex
 	profile      warningProfile
 	policies     map[string]warningPolicy
 	checkpoint   map[string]int64
@@ -78,7 +80,12 @@ func (w *warningService) resetReason(t time.Time) string {
 	return ""
 }
 
-func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) error {
+func (w *warningService) evaluateWithClock(ctx context.Context, a *app, clock func() time.Time) error {
+	w.writeMu.Lock()
+	defer w.writeMu.Unlock()
+	// A reset may have committed while this tick waited for the lock.
+	// Never pair that decision with a pre-reset evaluation time.
+	t := clock()
 	old := w.published.Load()
 	reset := w.resetReason(t)
 	w.previous = t
@@ -116,7 +123,7 @@ func (w *warningService) evaluate(ctx context.Context, a *app, t time.Time) erro
 		before := old.sites[id].alerts
 		view.alerts = a.notify.health(before, view, reset)
 		if kind != "" || decision.LastEvidence > prev.LastEvidence && r.At-w.checkpoint[id] >= 60000 || view.alerts.changed(before) {
-			changes = append(changes, warningChange{prev.confirmedWarning, view, policy, kind, before})
+			changes = append(changes, warningChange{old: prev.confirmedWarning, view: view, policy: policy, kind: kind, before: before})
 		}
 	}
 	if err = a.saveWarnings(ctx, changes); err != nil {
@@ -169,7 +176,7 @@ func (w *warningService) loop(ctx context.Context, a *app, clock func() time.Tim
 	for {
 		// Never use a tick buffered before an evaluator stall as the clock.
 		tick, cancel := context.WithTimeout(ctx, time.Duration(w.profile.Stall)*time.Millisecond)
-		err := w.evaluate(tick, a, clock())
+		err := w.evaluateWithClock(tick, a, clock)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			log.Printf("warning evaluation: %v", err)

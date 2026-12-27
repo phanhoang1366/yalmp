@@ -369,10 +369,14 @@ func (s *runStream) environment(p rawRecord, base string, export *observationsCS
 		var filtered, relative *float64
 		var state, quality string
 		if c.key == "soil_raw" {
+			warmStart := false
 			windowStart := at
 			profile := s.n.Soil
-			if p.at >= s.meta.calEnd || profile != nil && profile.Effective.UnixMilli() > p.at {
+			if p.at >= s.meta.calEnd || !profile.SoilUsable() || profile.Effective.UnixMilli() > at {
 				profile = nil
+			}
+			if export != nil {
+				export.soil = profile
 			}
 			if base == "" && q != "cached" {
 				signal := s.filter.observe(soilReading{at: p.at, seen: p.seen, tick: p.tick, age: ageMS, session: p.session, gateway: p.gateway, mode: p.mode, raw: adc}, profile)
@@ -385,6 +389,7 @@ func (s *runStream) environment(p rawRecord, base string, export *observationsCS
 					}
 				} else if quality == "insufficient" && signal.Samples > 0 {
 					quality = "warm-up"
+					warmStart = signal.Samples == 1
 				}
 			}
 			if q != "" {
@@ -399,6 +404,9 @@ func (s *runStream) environment(p rawRecord, base string, export *observationsCS
 					s.soilQuality[step] = map[string]int{}
 				}
 				s.soilQuality[step][quality]++
+				if warmStart {
+					s.soilQuality[step]["warm-up starts"]++
+				}
 			}
 			invalid := ""
 			if quality != "good" && quality != "noisy" {
@@ -473,14 +481,33 @@ func temporalCoverage(points []seriesPoint, from, to, period int64) *float64 {
 func (s *runStream) summarize() {
 	a, r := s.a, &s.report
 	r.Expected = (a.to - a.from + r.Period - 1) / r.Period
-	r.Status = "No history or capability unknown"
+	r.Status = "Capability metadata unavailable at start"
 	if r.Kind == "MOT" && r.Count == 0 {
 		if enabled, known := s.n.Capabilities["accelerometer"]; known && !enabled {
 			r.Status = "Unsupported at start"
 			r.Expected = 0
 		} else if enabled || s.n.Baseline > 0 {
-			r.Status = "No retained motion observations"
+			r.Status = "Supported motion stream unavailable"
 		}
+	}
+	if r.Kind == "ENV" && r.Count == 0 {
+		allDisabled := true
+		for _, k := range []string{"soil_moisture", "surface_wetness", "temperature", "humidity", "pressure", "ambient_light"} {
+			if s.n.unsupported(k) {
+				continue
+			}
+			allDisabled = false
+			if s.n.Capabilities[k] || k == "soil_moisture" && s.n.Soil != nil || k == "surface_wetness" && s.n.Rain != nil {
+				r.Status = "Configured environmental stream unavailable"
+				break
+			}
+		}
+		if allDisabled {
+			r.Status, r.Expected = "Unsupported at start", 0
+		}
+	}
+	if r.Count == 0 && r.Expected > 0 && a.History["outside_retention"] == true {
+		r.Status += " · History may have expired"
 	}
 	if r.Count > 0 {
 		r.Status = "Available"
@@ -543,7 +570,7 @@ func (s *runStream) summarize() {
 		}
 	}
 	a.Streams = append(a.Streams, *r)
-	if r.Kind == "MOT" && r.Valid > 0 {
+	if r.Kind == "MOT" && r.Valid > 0 && !s.n.unsupported("accelerometer") {
 		a.metric(r.Node, 0, "Valid motion", "%", numeric(100*float64(r.Valid)/float64(r.Count)), "Received windows")
 		a.metric(r.Node, 0, "Impact count", "events", numeric(float64(impacts)), "Stored counter deltas")
 		a.metric(r.Node, 0, "Vibration starts", "events", numeric(float64(starts)), "Stored counter deltas")

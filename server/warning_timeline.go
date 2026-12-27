@@ -88,7 +88,8 @@ func (db *store) timeline(ctx context.Context, site string, from, to int64) (obj
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	const fields = `SELECT id,at,detail->>'state',detail->>'previous_state',detail->>'$.candidate.rule'
+	const fields = `SELECT id,at,detail->>'state',detail->>'previous_state',
+        CASE WHEN detail->'reset' IS NOT NULL THEN 'administrative_reset' ELSE detail->>'$.candidate.rule' END
         FROM warning_events WHERE site=? AND kind='transition' AND `
 	rows, err = tx.QueryContext(ctx, `SELECT * FROM (`+fields+`at<? ORDER BY at DESC,id DESC LIMIT 1)
         UNION ALL `+fields+`at BETWEEN ? AND ? ORDER BY at,id LIMIT ?`, site, from, site, from, to, maxTimelineTransitions+1)

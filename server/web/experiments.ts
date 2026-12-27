@@ -1,4 +1,12 @@
-import { el, get, paint, escapeText as esc, table, fixed } from "./ui";
+import {
+  el,
+  get,
+  paint,
+  escapeText as esc,
+  table,
+  fixed,
+  rangeLabel,
+} from "./ui";
 import { siteClock } from "./time";
 import { showResults } from "./results";
 import type { Station } from "./main";
@@ -128,7 +136,12 @@ async function refresh() {
       paint(
         controls,
         r.ended_at
-          ? ""
+          ? d.can_record
+            ? `<details data-key="clarify-${r.id}"><summary>Add retrospective clarification</summary>
+          <form id="expClarify"><label>Clarification<textarea name="notes" maxlength="1000" required rows="2"></textarea></label>
+          <small>Saved with the current time. Original entries and calculations stay unchanged.</small>
+          <button>Append note</button></form></details>`
+            : ""
           : d.can_record
             ? runControls(r)
             : "<p>Read only. An administrator can record actions.</p>",
@@ -315,6 +328,9 @@ function live() {
             (typeof soil === "number"
               ? fixed(soil, 1) + "% relative"
               : "Relative level unavailable") +
+            (env?.soil?.range?.clamped
+              ? " · " + rangeLabel(env.soil.range.status)
+              : "") +
             fresh("soil_raw") +
             "</small>",
         );
@@ -393,6 +409,7 @@ async function save(payload: Record<string, unknown>, clearNote = false) {
       return;
     }
     before = 0;
+    if (r.ended_at) showResults();
     notice.textContent = `Recorded #${result.revision} · ${siteClock(r.context.timezone).time(result.at)}`;
     if (clearNote) {
       const text = controls.querySelector<HTMLTextAreaElement>("textarea");
@@ -419,7 +436,9 @@ controls.onchange = (e) => {
     const note = input.value !== "marker";
     const group = el("expValue");
     group.hidden = note;
-    group.querySelectorAll("input").forEach((n) => (n.disabled = note));
+    group
+      .querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select")
+      .forEach((n) => (n.disabled = note));
     controls.querySelector("textarea")!.required = note;
   }
   if (detail) geometry(detail.experiment);
@@ -434,6 +453,25 @@ controls.onsubmit = (e) => {
   const f = new FormData(form);
   const str = (name: string) => String(f.get(name) ?? "").trim();
   notice.textContent = "";
+  if (form.id === "expClarify") {
+    if (str("notes"))
+      void save(
+        { event: { type: "retrospective", notes: str("notes") } },
+        true,
+      );
+    return;
+  }
+  const consistent = (value: string, source: string) => {
+    if (
+      !source ||
+      Boolean(value) === ["estimated", "measured"].includes(source)
+    )
+      return true;
+    notice.textContent = value
+      ? "Clear the value for unknown or inapplicable measurements."
+      : "A measured or estimated reference needs a value.";
+    return false;
+  };
   if (form.id === "expStart") {
     const nodes = f.getAll("nodes");
     if (!nodes.length) {
@@ -452,6 +490,22 @@ controls.onsubmit = (e) => {
       if (str(name)) parameters[name] = Number(str(name));
     if (str("minutes")) parameters.observe_s = 60 * Number(str("minutes"));
     if (str("soil")) parameters.soil = str("soil");
+    if (str("initial_moisture"))
+      parameters.initial_moisture = str("initial_moisture");
+    for (const [value, source] of [
+      ["length_mm", "length_source"],
+      ["soil_mass_g", "soil_mass_source"],
+      ["depth_mm", "depth_source"],
+    ]) {
+      if (!f.has(source)) continue;
+      if (!consistent(str(value), str(source))) return;
+      if (str(source) || !str(value))
+        parameters[source] = str(source) || "unknown";
+    }
+    if (str("height_uncertainty_mm") && !str("length_mm")) {
+      notice.textContent = "Height uncertainty requires a pivot distance.";
+      return;
+    }
     void save({
       start: {
         name: str("name"),
@@ -476,6 +530,10 @@ controls.onsubmit = (e) => {
       return;
     }
     const value = applied ? pressed.value : str("value");
+    const provenance = applied
+      ? ""
+      : str("provenance") || (confirm && !value ? "unknown" : "");
+    if (!consistent(value, provenance)) return;
     if (!confirm && Boolean(value) !== Boolean(str("unit"))) {
       notice.textContent = "Enter both a reference value and its unit.";
       return;
@@ -488,6 +546,7 @@ controls.onsubmit = (e) => {
           label: str("label"),
           node: str("node"),
           notes: str("notes"),
+          ...(provenance ? { provenance } : {}),
           ...(applied ? { applied_target: true } : {}),
           ...(value ? { value: Number(value), unit: str("unit") } : {}),
         },

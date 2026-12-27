@@ -10,14 +10,15 @@ import (
 // These are display strings only. Both readers render the same tables.
 // Numeric results, action inputs and the frozen plan remain separate.
 type reportView struct {
-	Objective  string        `json:"objective"`
-	Zone       string        `json:"timezone"`
-	Conditions []string      `json:"conditions,omitempty"`
-	Actions    []string      `json:"actions"`
-	Notes      []string      `json:"notes,omitempty"`
-	Primary    []reportTable `json:"primary"`
-	Response   []reportTable `json:"response,omitempty"`
-	Detail     []reportTable `json:"detail,omitempty"`
+	WarningSummary string        `json:"warning_summary"`
+	Objective      string        `json:"objective"`
+	Zone           string        `json:"timezone"`
+	Conditions     []string      `json:"conditions,omitempty"`
+	Actions        []string      `json:"actions"`
+	Notes          []string      `json:"notes,omitempty"`
+	Primary        []reportTable `json:"primary"`
+	Response       []reportTable `json:"response,omitempty"`
+	Detail         []reportTable `json:"detail,omitempty"`
 }
 type reportTable struct {
 	Title   string     `json:"title"`
@@ -59,7 +60,7 @@ func addTable(list *[]reportTable, title string, headers []string, rows [][]stri
 
 var experimentGoals = map[string]string{
 	"EXP-01":  "Characterize stationary measurement variation, motion events and warning activity.",
-	"EXP-02":  "Compare each accelerometer’s relative inclination with independent reference positions.",
+	"EXP-02":  "Summarize relative inclination at each position and compare it with available references.",
 	"EXP-03":  "Compare recorded disturbances with impact detections, vibration starts and warning escalations.",
 	"EXP-04":  "Compare the confirmed inclination staircase and measured progression over time.",
 	"EXP-05A": "Evaluate the response and wetness classification of the rain plate under controlled surface wetting and drying conditions.",
@@ -88,6 +89,9 @@ func (x experiment) condition(step int) string {
 	p, s := x.Plan.Steps[step-1], x.Steps[step-1]
 	switch x.Template {
 	case "EXP-05A":
+		if p.Target != nil && *p.Target > 0 && s.Value == nil && s.Provenance != "" {
+			return fmt.Sprintf("Step %d · droplet count %s", step, strings.ToLower(attributed(nil, "", s.Provenance)))
+		}
 		if p.Target != nil && s.Value != nil && *p.Target != *s.Value {
 			return fmt.Sprintf("Step %d · %s", step, quantityText(s.Value, s.Unit))
 		}
@@ -110,6 +114,8 @@ func (x experiment) referenceBasis(step int) string {
 		return ""
 	case s.AppliedTarget:
 		return "suggested quantity applied"
+	case s.Provenance != "":
+		return x.source(s)
 	case s.Value == nil:
 		return "action only"
 	default:
@@ -127,10 +133,13 @@ func (x experiment) actionText(e recordedAction, extension int64) string {
 		msg = "Confirmed step · " + label
 		if e.Value == nil {
 			msg += " (action only)"
+			if e.Provenance != "" {
+				msg += " · " + attributed(nil, "", e.Provenance)
+			}
 		} else if e.AppliedTarget {
 			msg += " · applied " + value + " as suggested"
 		} else {
-			msg += " · entered " + value
+			msg += " · entered " + attributed(e.Value, e.Unit, e.Provenance)
 		}
 	case "advance":
 		msg = "Finished observation · " + label
@@ -146,14 +155,16 @@ func (x experiment) actionText(e recordedAction, extension int64) string {
 		msg = "Experiment completed"
 	case "abort":
 		msg = "Experiment aborted"
+	case "clarification":
+		msg = "Retrospective clarification"
 	case "retrospective":
 		msg = "Retrospective note"
 	case "note":
 		msg = "Note"
 	case "marker":
 		msg = fmt.Sprintf("#%d · %s", e.Revision, e.Label)
-		if value != "" {
-			msg += " · " + value
+		if value != "" || e.Provenance != "" {
+			msg += " · " + attributed(e.Value, e.Unit, e.Provenance)
 		}
 	}
 	if e.Step > 0 && (e.Type == "advance" || e.Type == "finish" || e.Type == "abort") {
@@ -191,6 +202,14 @@ func elapsedText(ms *int64) string {
 	return secondsText(*ms)
 }
 func metricText(m indicator) string {
+	if m.Name == "Half-response delay" {
+		if m.Value == nil {
+			return "Indeterminate"
+		}
+		if *m.Value == 0 {
+			return "Same sampling interval"
+		}
+	}
 	if m.Name == "Last plate state" {
 		return m.Note
 	}
@@ -230,13 +249,17 @@ func displayClock(zone string, x experiment) (*time.Location, func(int64) string
 func (a *analysis) present(zone string) {
 	x := a.Run
 	z, stamp := displayClock(zone, x)
-	v := reportView{Objective: experimentGoals[x.Template], Zone: z.String()}
+	v := reportView{WarningSummary: a.Warnings.summary(), Objective: experimentGoals[x.Template], Zone: z.String()}
 	extensions := map[int]int64{}
 	for _, e := range a.Actions {
 		if e.Type == "extend" {
 			extensions[e.Step] += 60000
 		}
 		v.Actions = append(v.Actions, x.actionText(e, extensions[e.Step]))
+		if e.Type == "clarification" {
+			when := time.UnixMilli(e.At).In(z).Format("2006-01-02 15:04:05.000 -07:00")
+			v.Notes = append(v.Notes, "Retrospective note · "+when+" · "+e.Notes)
+		}
 	}
 	for i := range x.Steps {
 		v.Conditions = append(v.Conditions, x.condition(i+1))
@@ -266,24 +289,24 @@ func (a *analysis) present(zone string) {
 	if x.Template == "EXP-04" {
 		v.Notes = append(v.Notes, "Rates describe a staircase of confirmed positions. Movement between positions was unmeasured.")
 	}
-	if x.Parameters.Length != nil {
-		v.Notes = append(v.Notes, "Pivot distance "+quantityText(x.Parameters.Length, "mm")+". Only confirmed observation intervals contribute to comparisons.")
+	if x.Template == "EXP-02" || x.Template == "EXP-04" {
+		v.Notes = append(v.Notes, "Pivot distance · "+attributed(x.Parameters.Length, "mm", x.Parameters.LengthSource)+". Estimated and unspecified references give indicative deviations only.")
 		if x.Parameters.Settle != nil {
 			v.Notes = append(v.Notes, fmt.Sprintf("Adjustment and %d s of planned settling are excluded.", *x.Parameters.Settle))
 		}
 	}
 	if x.Template == "EXP-05B" {
-		if p := x.Parameters; p.Mass != nil {
-			v.Notes = append(v.Notes, "Initial soil mass · "+quantityText(p.Mass, "g"))
+		p := x.Parameters
+		v.Notes = append(v.Notes, "Initial soil mass · "+attributed(p.Mass, "g", p.MassSource)+" · Insertion depth · "+attributed(p.Depth, "mm", p.DepthSource))
+		if p.InitialMoisture != "" {
+			v.Notes = append(v.Notes, "Initial moisture · "+p.InitialMoisture)
 		}
-		if p := x.Parameters; p.Depth != nil {
-			v.Notes = append(v.Notes, "Insertion depth · "+quantityText(p.Depth, "mm"))
-		}
+		v.Notes = append(v.Notes, "Observed variation includes physical change, lag, settling and disturbance. Half-response delay compares filtered and raw crossings, without measuring infiltration time or physical sensor latency.")
 		if x.Parameters.Soil != "" {
 			v.Notes = append(v.Notes, x.Parameters.Soil)
 		}
 		for _, n := range x.Context.Participants {
-			if n.Soil != nil {
+			if n.Soil.SoilUsable() && !n.unsupported("soil_moisture") {
 				text := fmt.Sprintf("%s · soil calibration v%d", n.ID, n.Soil.Version)
 				if n.Soil.Provisional != nil && *n.Soil.Provisional {
 					text += " (provisional)"
@@ -292,18 +315,18 @@ func (a *analysis) present(zone string) {
 			}
 		}
 	}
-	var primary, secondary, extra, coverage, site, metrics, comparison [][]string
+	var ranges, continuity, primary, secondary, extra, coverage, site, metrics, comparison [][]string
 	for _, r := range a.Results {
 		if r.Basis == "recorded" {
 			site = append(site, []string{r.Field + " (" + r.Unit + ")", strconv.Itoa(r.Count), fixedText(r.Mean, 2), fixedText(r.Max, 2)})
 		} else if r.Basis == "run" || r.Basis == "repeat means" {
 			field := r.Field
 			if r.Basis == "repeat means" {
-				field += " · repeated " + quantityText(r.Reference, r.ReferenceUnit)
+				field += " · repeated " + attributed(r.Reference, r.ReferenceUnit, r.Provenance)
 			}
 			extra = append(extra, []string{r.Node, field + " (" + r.Unit + ")", strconv.Itoa(r.Count), fixedText(r.Mean, 3), fixedText(r.SD, 3), fixedText(r.Range, 3), fixedText(r.Max, 3)})
 		} else if r.Basis == "equal steps" || r.Basis == "samples" {
-			comparison = append(comparison, []string{r.Node, r.Basis, strconv.Itoa(r.Count), fixedText(r.Bias, 3), fixedText(r.MAE, 3), fixedText(r.RMSE, 3), fixedText(r.Worst, 3)})
+			comparison = append(comparison, []string{r.Node, r.Basis + " · " + r.Provenance, strconv.Itoa(r.Count), fixedText(r.Bias, 3), fixedText(r.MAE, 3), fixedText(r.RMSE, 3), fixedText(r.Worst, 3)})
 		}
 	}
 	for _, m := range a.Indicators {
@@ -326,7 +349,11 @@ func (a *analysis) present(zone string) {
 		if m.Step != 0 {
 			who += " · " + x.condition(m.Step)
 		}
-		metrics = append(metrics, []string{who, m.Name, metricText(m), m.Note})
+		title := m.Name
+		if title == "SD reduction" {
+			title = "Observed SD reduction"
+		}
+		metrics = append(metrics, []string{who, title, metricText(m), m.Note})
 	}
 	for i, step := range x.Steps {
 		if step.ObserveFrom == 0 {
@@ -377,7 +404,7 @@ func (a *analysis) present(zone string) {
 				primary = append(primary, []string{n.ID, count, fixedText(r.Mean, 3), fixedText(r.SD, 3), fixedText(r.Range, 3), fixedText(r.Coverage, 1)})
 				secondary = append(secondary, []string{n.ID, fixedText(get("RMS").Mean, 4), fixedText(get("Peak").Max, 4), a.metricValue(n.ID, 0, "Valid motion"), a.metricValue(n.ID, 0, "Impact count"), a.metricValue(n.ID, 0, "Vibration starts"), a.metricValue(n.ID, 0, "Vibration active")})
 			case "EXP-02", "EXP-04":
-				primary = append(primary, []string{strconv.Itoa(idx), fixedText(step.Angle, 3), n.ID, count, fixedText(r.Mean, 3), fixedText(r.SD, 3), fixedText(r.Coverage, 1)})
+				primary = append(primary, []string{strconv.Itoa(idx), attributed(step.Angle, "deg", r.Provenance), n.ID, count, fixedText(r.Mean, 3), fixedText(r.SD, 3), fixedText(r.Coverage, 1)})
 				if x.Template == "EXP-02" {
 					secondary = append(secondary, []string{strconv.Itoa(idx), n.ID, fixedText(r.Bias, 3), fixedText(r.MAE, 3), fixedText(r.RMSE, 3), fixedText(r.Worst, 3)})
 				} else {
@@ -394,7 +421,17 @@ func (a *analysis) present(zone string) {
 				primary = append(primary, []string{name, count, fixedText(r.Mean, 1), fixedText(r.Median, 1), fixedText(r.SD, 1), final})
 			case "EXP-05B":
 				f := get("Soil filtered")
-				primary = append(primary, []string{n.ID, quantityText(step.Value, step.Unit), count, fixedText(r.Mean, 1), strconv.Itoa(f.Count), fixedText(f.Mean, 1), fixedText(get("Relative soil").Mean, 1)})
+				o := r.Observation
+				water := attributed(step.Value, step.Unit, r.Provenance)
+				primary = append(primary, []string{n.ID, water, fixedText(f.Mean, 1), fixedText(get("Relative soil").Mean, 1), o.label()})
+				continuity = append(continuity, []string{name, count, fixedText(r.Mean, 1), strconv.Itoa(f.Count), secondsText(o.Longest), strconv.Itoa(o.Gaps), strconv.Itoa(o.Segments), fmt.Sprintf("%d / %d", o.Warmups, o.WarmSamples)})
+				if c := o.Range; c != nil {
+					version := fmt.Sprintf("v%d · dry %d / wet %d", c.Revision, c.Dry, c.Wet)
+					if c.Provisional {
+						version += " · provisional"
+					}
+					ranges = append(ranges, []string{name, version, strconv.Itoa(c.Eligible), strconv.Itoa(c.BeyondDry), strconv.Itoa(c.AtDry), strconv.Itoa(c.Within), strconv.Itoa(c.AtWet), strconv.Itoa(c.BeyondWet), fixedText(c.Clamped, 1)})
+				}
 				secondary = append(secondary, []string{name, strconv.Itoa(get("Paired raw").Count), fixedText(get("Paired raw").SD, 2), fixedText(get("Paired filtered").SD, 2), a.metricValue(n.ID, idx, "SD reduction"), a.metricValue(n.ID, idx, "Half-response delay")})
 			}
 		}
@@ -403,35 +440,37 @@ func (a *analysis) present(zone string) {
 	case "EXP-01":
 		addTable(&v.Primary, "Stationary inclination", []string{"Node", "Samples", "Mean °", "SD °", "Range °", "Coverage %"}, primary)
 		addTable(&v.Primary, "Motion activity", []string{"Node", "Mean RMS (g)", "Max peak (g)", "Valid", "Impacts", "Starts", "Active"}, secondary)
-		v.Notes = append(v.Notes, fmt.Sprintf("Recorded warning transitions during observation · %d", a.Warnings.Transitions))
+		v.Notes = append(v.Notes, fmt.Sprintf("Recorded warning transitions during the run · %d", a.Warnings.Transitions))
 	case "EXP-02", "EXP-04":
-		addTable(&v.Primary, "Inclination by position", []string{"Step", "Confirmed °", "Node", "Samples", "Mean °", "SD °", "Coverage %"}, primary)
+		addTable(&v.Primary, "Inclination by position", []string{"Step", "Reference", "Node", "Samples", "Mean °", "SD °", "Coverage %"}, primary)
 		if x.Template == "EXP-02" {
 			addTable(&v.Primary, "Inclination error", []string{"Step", "Node", "Bias °", "MAE °", "RMSE °", "Max absolute °"}, secondary)
 			addTable(&v.Response, "Aggregate error", []string{"Node", "Weighting", "Count", "Bias °", "MAE °", "RMSE °", "Max absolute °"}, comparison)
 		} else {
 			var rates [][]string
 			for _, node := range x.Nodes {
-				if value := a.metricValue(node, 0, "Reference slope"); value != "" {
-					rates = append(rates, []string{node, value, a.metricValue(node, 0, "Measured slope"), a.metricValue(node, 0, "Slope difference")})
+				if measured := a.metricValue(node, 0, "Measured slope"); measured != "" {
+					rates = append(rates, []string{node, measured})
 				}
 			}
-			addTable(&v.Primary, "Progression", []string{"Node", "Reference rate", "Measured rate", "Difference"}, rates)
+			addTable(&v.Primary, "Progression", []string{"Node", "Measured rate"}, rates)
 			addTable(&v.Response, "Plateau peaks", []string{"Confirmation", "Node", "Maximum °", "Max deviation °"}, secondary)
 		}
 	case "EXP-05A":
 		addTable(&v.Primary, "Rain plate response", []string{"Condition", "Samples", "Mean ADC", "Median ADC", "SD", "Final state"}, primary)
 		v.plateTables(a)
 	case "EXP-05B":
-		addTable(&v.Primary, "Soil response", []string{"Node", "Water added", "Raw n", "Raw mean ADC", "Filtered n", "Filtered mean ADC", "Relative %"}, primary)
-		addTable(&v.Response, "Paired variation", []string{"Condition", "Pairs", "Raw SD", "Filtered SD", "SD reduction", "Half-response delay"}, secondary)
+		addTable(&v.Primary, "Soil response", []string{"Node", "Water added", "Filtered mean ADC", "Relative %", "Observation"}, primary)
+		addTable(&v.Detail, "Soil continuity", []string{"Condition", "Raw n", "Mean ADC", "Filtered n", "Longest gap (s)", "Gaps", "Segments", "Warm-ups / samples"}, continuity)
+		addTable(&v.Detail, "Filtered calibration range", []string{"Condition", "Profile", "Eligible", "Beyond dry", "At dry", "Within", "At wet", "Beyond wet", "Clamped %"}, ranges)
+		addTable(&v.Response, "Paired variation", []string{"Condition", "Pairs", "Raw SD", "Filtered SD", "Observed SD reduction", "Half-response delay"}, secondary)
 	case "EXP-03", "EXP-06", "EXP-07":
 		v.trialTables(a, stamp)
 	case "CUSTOM":
 		var entries [][]string
 		for _, e := range a.Actions {
 			if e.Type == "marker" {
-				entries = append(entries, []string{stamp(e.At), e.Node, e.Label, quantityText(e.Value, e.Unit), e.Notes})
+				entries = append(entries, []string{stamp(e.At), e.Node, e.Label, attributed(e.Value, e.Unit, e.Provenance), e.Notes})
 			}
 		}
 		addTable(&v.Primary, "Recorded measurements and actions", []string{"Time", "Node", "Marker", "Value", "Notes"}, entries)

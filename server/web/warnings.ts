@@ -2,6 +2,7 @@ import { get, el, paint, fixed, escapeText as esc } from "./ui";
 import { type Sites, type Site, siteReason, renderSites } from "./assessment";
 import { local, siteClock } from "./time";
 import { Timeline } from "./timeline";
+import { WarningReset } from "./warning-reset";
 import {
   type View,
   type Warnings,
@@ -198,6 +199,7 @@ function system(w: Warnings | undefined, error: string) {
 // display. It can never add evidence time or change a confirmed level.
 export class WarningDashboard {
   private timeline = new Timeline();
+  private reset = new WarningReset(() => void this.refresh());
   private view = "";
   private data?: Warnings;
   private sites?: Sites;
@@ -235,7 +237,10 @@ export class WarningDashboard {
     this.nodes = nodes;
     this.failed = failed;
     this.view = view;
-    if (changed && view !== "site") this.timeline.update("", undefined, 0);
+    if (changed && view !== "site") {
+      this.timeline.update("", undefined, 0);
+      this.reset.update();
+    }
     this.draw();
     if (changed) void this.refresh();
   }
@@ -326,6 +331,7 @@ export class WarningDashboard {
     choice.disabled = !site;
     el("siteContent").hidden = !site;
     if (!site) {
+      this.reset.update();
       this.timeline.update("", undefined, 0);
       notice.textContent =
         stale ||
@@ -349,6 +355,7 @@ export class WarningDashboard {
         ? "Selected site unavailable. Showing " + site.name + "."
         : "";
     notice.textContent = [fallback, v ? "" : status].filter(Boolean).join(" ");
+    this.reset.update(status || fallback ? undefined : v, data?.reset_tokens);
     if (!location.hash.split("/")[1])
       history.replaceState(null, "", siteLink(site.id));
     if (this.previousID !== site.id) {

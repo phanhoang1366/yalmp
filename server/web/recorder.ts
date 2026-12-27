@@ -18,6 +18,7 @@ export type Plan = {
   steps?: Target[];
 };
 type Reference = {
+  provenance?: string;
   applied_target?: boolean;
   value?: number;
   unit?: string;
@@ -50,6 +51,10 @@ export type Run = Summary & {
   disturbance?: { node?: string };
   parameters: {
     length_mm?: number;
+    length_source?: string;
+    depth_source?: string;
+    soil_mass_source?: string;
+    initial_moisture?: string;
     settle_s?: number;
     observe_s?: number;
     soil_mass_g?: number;
@@ -97,6 +102,8 @@ export type Detail = {
 };
 const numeric = (name: string, label: string, attrs: string) =>
   `<label>${label}<input type="number" name="${name}" ${attrs}></label>`;
+const source = (name: string, title: string) =>
+  `<label>${title}<select name="${name}"><option value="">Unspecified</option><option value="measured">Measured</option><option value="estimated">Estimated</option><option value="unknown">Unknown</option><option value="not_applicable">Not applicable</option></select></label>`;
 const notes = `<label>Notes <textarea name="notes" rows="2" maxlength="1000"></textarea></label>`;
 const option = (s: string, label = s) =>
   `<option value="${esc(s)}">${esc(label)}</option>`;
@@ -131,8 +138,9 @@ export function configure(p: Plan) {
       numeric(
         "length_mm",
         "Pivot distance (mm)",
-        'min="0.001" max="100000" step="any" value="300" required',
+        'min="0.001" max="100000" step="any" placeholder="Optional, e.g. 300"',
       ),
+      source("length_source", "Distance source"),
       numeric(
         "height_uncertainty_mm",
         "Height uncertainty (± mm, optional)",
@@ -167,11 +175,14 @@ export function configure(p: Plan) {
         "Initial soil mass (g)",
         'min="0.001" step="any" max="10000000"',
       ),
+      source("soil_mass_source", "Mass source"),
       numeric(
         "depth_mm",
         "Insertion depth (mm)",
         'min="0" step="any" max="100000"',
       ),
+      source("depth_source", "Depth source"),
+      '<label>Initial moisture (optional)<input name="initial_moisture" maxlength="100" placeholder="Unknown or observed condition"></label>',
       '<label>Soil description<input name="soil" maxlength="240"></label>',
     );
   el("expParameters").innerHTML =
@@ -191,9 +202,17 @@ function target(p: Target) {
         quantity(p.target, p.unit);
 }
 function reference(r: Reference) {
+  if (r.value == null)
+    return r.provenance === "unknown"
+      ? "Unknown"
+      : r.provenance === "not_applicable"
+        ? "Not applicable"
+        : "—";
   return (
     quantity(r.value, r.unit) +
-    (r.applied_target ? " as suggested" : "") +
+    (r.applied_target
+      ? " as suggested"
+      : " · " + esc(r.provenance || "source unspecified")) +
     (r.angle_deg != null && r.unit === "mm"
       ? " (" + fixed(r.angle_deg, 3) + "°)"
       : "")
@@ -209,12 +228,13 @@ export function runHeader(r: Run) {
   let step = "";
   if (!r.ended_at && p && s) {
     const board = isBoard(r.template);
-    const height = board
-      ? ` · ${fixed(r.parameters.length_mm! * Math.sin((p.target! * Math.PI) / 180))} mm at ${r.parameters.length_mm} mm`
-      : "";
+    const height =
+      board && r.parameters.length_mm
+        ? ` · ${fixed(r.parameters.length_mm! * Math.sin((p.target! * Math.PI) / 180))} mm at ${r.parameters.length_mm} mm`
+        : "";
     step = `<div class="expStep"><strong>Step ${r.current} of ${r.steps!.length} · ${p.target == null ? "" : "Target "}${target(p)}${height}</strong>
  ${r.template === "EXP-04" ? `<small>Suggested time · ${(p.suggested_s ?? 0) / 60} min from start</small>` : ""}
- ${s.confirmed_at ? `<p>Confirmed ${s.value == null ? "action" : reference(s)} · ${esc(stamp(s.confirmed_at))}</p>` : p.target != null ? `<p>${esc(p.label)}</p>` : ""}
+ ${s.confirmed_at ? `<p>Confirmed ${s.value == null ? "action" + (s.provenance ? " · " + reference(s) : "") : reference(s)} · ${esc(stamp(s.confirmed_at))}</p>` : p.target != null ? `<p>${esc(p.label)}</p>` : ""}
  <div id="expPhase"></div></div>`;
   }
   return `<div class="expTitle"><h2>${esc(r.name)}</h2><b>${esc(r.status)} · <span id="expElapsed">${duration(((r.ended_at ?? r.started_at) - r.started_at) / 1000)}</span></b></div>
@@ -267,9 +287,11 @@ function stepForm(r: Run) {
     drops = r.template === "EXP-05A";
   const suggested = drops ? r.plan.steps?.[r.current - 1].target : undefined;
   return `<form id="expConfirm" data-step="${r.current}">
- <div class="expFields">${numeric("value", board ? "Measured reference" : drops ? "Droplets (optional)" : "Cumulative water (mL)", 'min="0" ' + (drops ? 'step="1" max="100000"' : 'step="any" required'))}
- ${board ? '<label>Reference unit<select name="unit"><option value="deg">Angle (°)</option><option value="mm">Height (mm)</option></select></label>' : `<input type="hidden" name="unit" value="${drops ? "drops" : "mL"}">`}</div>
- ${board ? `<small>Measure vertically from horizontal, ${r.parameters.length_mm} mm along the board from its pivot.</small><output id="expGeometry"></output>` : ""}
+ <div class="expFields">${numeric("value", board ? "Reference (optional)" : drops ? "Droplets (optional)" : "Cumulative water (mL)", 'min="0" ' + (drops ? 'step="1" max="100000"' : 'step="any"'))}
+ ${board ? '<label>Reference unit<select name="unit"><option value="deg">Angle (°)</option><option value="mm" ' + (r.parameters.length_mm ? "" : "disabled") + ">Height (mm)</option></select></label>" : `<input type="hidden" name="unit" value="${drops ? "drops" : "mL"}">`}
+ ${source("provenance", board ? "Reference source" : "Quantity source")}</div>
+ <small>Leave the value blank for an unknown quantity.${board ? " Only independently measured references count as measured." : ""}</small>
+ ${board && r.parameters.length_mm ? `<small>Measure vertically from horizontal, ${r.parameters.length_mm} mm along the board from its pivot.</small><output id="expGeometry"></output>` : ""}
  ${drops ? "<small>Leave the count blank to record the action only. Use the suggested quantity only if you applied it.</small>" : ""}
  <label>Step note (optional)<input name="notes" maxlength="1000"></label>
  <div class="expButtons"><button class="primary">${board ? "Confirm position" : "Confirm action"}</button>${suggested != null ? `<button name="applied" value="${suggested}">Applied ${quantity(suggested, "drops")}</button>` : ""}${button("skip", "Skip step")}</div></form>`;
@@ -279,11 +301,12 @@ export function geometry(r: Run) {
   const length = r.parameters.length_mm;
   if (!form || !length) return;
   const value = form.elements.namedItem("value") as HTMLInputElement;
-  const height = form.querySelector("select")!.value === "mm";
+  const height =
+    form.querySelector<HTMLSelectElement>("select[name=unit]")!.value === "mm";
   value.max = String(height ? length : 90);
   const v = value.valueAsNumber;
   el("expGeometry").textContent = !value.value
-    ? "Enter the independent measurement."
+    ? "Without a reference, only observed values are analyzed."
     : !value.validity.valid
       ? "Outside the board’s range."
       : height
@@ -309,7 +332,7 @@ export function runControls(r: Run) {
  <form id="expMark"><div class="expFields"><label>Record<select name="type"><option value="marker">Action or measurement</option><option value="note">Note</option><option value="retrospective">Retrospective note</option></select></label>
  <label>Applies to<select name="node"><option value="">Whole experiment</option>${r.nodes.map((x) => option(x)).join("")}</select></label></div>
  <div id="expValue" class="expFields"><label>Action<input name="label" maxlength="100" required></label>
- ${numeric("value", "Reference (optional)", 'step="any"')}<label>Unit<input name="unit" maxlength="24"></label></div>
+ ${numeric("value", "Reference (optional)", 'step="any"')}<label>Unit<input name="unit" maxlength="24"></label>${source("provenance", "Reference source")}</div>
  ${notes}<button>Record marker</button></form></details>
  <details data-key="stop"><summary>Finish or abort</summary><p>Recording ends immediately. Earlier observations are preserved.</p>
  ${r.disturbance ? "<small>End the disturbance before finishing.</small>" : button("finish", "Finish experiment")} ${button("abort", "Abort experiment")}</details>`;
@@ -325,7 +348,9 @@ export function review(d: Detail) {
     target(r.plan.steps![i]),
     s.status ?? (s.started_at ? "In progress" : "Not started"),
     s.confirmed_at
-      ? (s.value == null ? "Action only" : reference(s)) +
+      ? (s.value == null
+          ? "Action only" + (s.provenance ? " · " + reference(s) : "")
+          : reference(s)) +
         "<small>" +
         stamp(s.confirmed_at) +
         "</small>"
@@ -388,6 +413,7 @@ export function timeline(d: Detail, before: number) {
     abort: "Aborted",
     note: "Note",
     retrospective: "Retrospective note",
+    clarification: "Retrospective clarification",
   };
   return (
     `<h2>Timeline</h2><small>Newest first · Server receipt times · ${esc(clock.zone)}</small>` +
@@ -404,7 +430,9 @@ export function timeline(d: Detail, before: number) {
           (e.step || e.node
             ? `<small>${[e.step ? "Step " + e.step : "", e.node].filter(Boolean).map(esc).join(" · ")}</small>`
             : ""),
-        e.type === "confirm" && e.value == null ? "Action only" : reference(e),
+        e.type === "confirm" && e.value == null
+          ? "Action only" + (e.provenance ? " · " + reference(e) : "")
+          : reference(e),
         `<span class="expNotes">${esc(e.notes ?? "")}</span>`,
       ]),
       "No events in this page.",

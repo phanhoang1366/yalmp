@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slopewatch/internal/calibration"
 	"strconv"
 	"strings"
 	"time"
@@ -151,6 +152,7 @@ func stepNumber(step int) string {
 }
 
 type observationsCSV struct {
+	soil                           *calibration.Profile
 	w                              *csv.Writer
 	a                              *analysis
 	id, cut, node, kind, generated string
@@ -163,7 +165,7 @@ func (o *observationsCSV) start(a *analysis, generated time.Time) {
 	o.a = a
 	o.id = strconv.FormatInt(a.Run.ID, 10)
 	o.cut = a.Cutoff.Format(time.RFC3339Nano)
-	o.w.Write([]string{"experiment", "template", "cutoff_utc", "step", "phase", "node", "stream", "envelope_utc", "source_stamp", "basis", "measurement_utc", "received_utc", "session", "gateway", "sequence", "extended_tick", "measurement", "unit", "raw", "validity", "filtered_adc", "derived", "derived_unit", "plate", "soil_quality", "live_eligible", "confirmed_reference", "reference_unit", "impacts_delta", "vibration_starts_delta", "impact_flag", "vibration_active", "impact_counter", "vibration_counter", "version", "generated_utc", "step_label", "reference_basis", "confirmed_utc"})
+	o.w.Write([]string{"experiment", "template", "cutoff_utc", "step", "phase", "node", "stream", "envelope_utc", "source_stamp", "basis", "measurement_utc", "received_utc", "session", "gateway", "sequence", "extended_tick", "measurement", "unit", "raw", "validity", "filtered_adc", "derived", "derived_unit", "plate", "soil_quality", "live_eligible", "confirmed_reference", "reference_unit", "impacts_delta", "vibration_starts_delta", "impact_flag", "vibration_active", "impact_counter", "vibration_counter", "version", "generated_utc", "step_label", "reference_basis", "confirmed_utc", "reference_provenance", "raw_range", "filtered_range", "clamped", "calibration_version", "provisional", "dry_adc", "wet_adc"})
 }
 func (o *observationsCSV) field(p rawRecord, at int64, name, unit string, raw *float64, reason string, filtered, derived *float64, plate, quality string) {
 	x := o.a.Run
@@ -200,7 +202,31 @@ func (o *observationsCSV) field(p rawRecord, at int64, name, unit string, raw *f
 	if phase == "adjustment" {
 		basis, confirmation = "", ""
 	}
-	o.w.Write(append(row, o.a.Version, o.generated, label, basis, confirmation))
+	source := ""
+	if step > 0 && confirmation != "" {
+		source = x.source(x.Steps[step-1])
+	}
+	row = append(row, o.a.Version, o.generated, label, basis, confirmation, source)
+	extra := make([]string, 7)
+	if name == "soil_raw" {
+		if raw != nil {
+			extra[0] = o.soil.SoilRange(*raw).Status
+		}
+		if filtered != nil {
+			d := o.soil.SoilRange(*filtered)
+			extra[1] = d.Status
+			if o.soil != nil {
+				extra[2] = strconv.FormatBool(d.Clamped)
+			}
+		}
+		if c := o.soil; c != nil {
+			extra[3] = strconv.Itoa(c.Version)
+			extra[4] = fmt.Sprint(*c.Provisional)
+			extra[5] = strconv.Itoa(*c.Dry)
+			extra[6] = strconv.Itoa(*c.Wet)
+		}
+	}
+	o.w.Write(append(row, extra...))
 }
 func (x experiment) csvStep(step int) (string, string, string) {
 	if step < 1 || step > len(x.Steps) {
@@ -217,14 +243,48 @@ func (o *observationsCSV) finish() error { o.w.Flush(); return o.w.Error() }
 func (a *analysis) resultsCSV(out io.Writer) {
 	w := csv.NewWriter(out)
 	defer w.Flush()
-	w.Write([]string{"experiment", "template", "site", "version", "cutoff_utc", "step", "node", "measurement", "unit", "basis", "reference", "reference_unit", "count", "mean", "median", "sd", "min", "max", "range", "p05", "p95", "mad", "bias", "mae", "rmse", "max_abs_error", "coverage_pct", "excluded", "value", "availability", "note", "generated_utc", "dataset_id", "step_label", "reference_basis", "confirmed_utc"})
+	w.Write([]string{"experiment", "template", "site", "version", "cutoff_utc", "step", "node", "measurement", "unit", "basis", "reference", "reference_unit", "count", "mean", "median", "sd", "min", "max", "range", "p05", "p95", "mad", "bias", "mae", "rmse", "max_abs_error", "coverage_pct", "excluded", "value", "availability", "note", "generated_utc", "dataset_id", "step_label", "reference_basis", "confirmed_utc", "reference_provenance", "duration_ms", "expected", "longest_gap_ms", "significant_gaps", "segments", "interrupted", "warmup_periods", "warmup_samples", "calibration_version", "provisional", "dry_adc", "wet_adc", "calibrated_count", "beyond_dry", "at_dry", "within", "at_wet", "beyond_wet", "clamped_pct"})
 	write := func(r measurementResult, value *float64, status, note string) {
 		excluded := ""
 		if len(r.Excluded) > 0 {
 			excluded = encode(r.Excluded)
 		}
 		label, basis, confirmation := a.Run.csvStep(r.Step)
-		w.Write([]string{strconv.FormatInt(a.Run.ID, 10), a.Run.Template, textCell(a.Run.Site), a.Version, a.Cutoff.Format(time.RFC3339Nano), stepNumber(r.Step), textCell(r.Node), textCell(r.Field), textCell(r.Unit), r.Basis, decimal(r.Reference), textCell(r.ReferenceUnit), strconv.Itoa(r.Count), decimal(r.Mean), decimal(r.Median), decimal(r.SD), decimal(r.Min), decimal(r.Max), decimal(r.Range), decimal(r.P05), decimal(r.P95), decimal(r.MAD), decimal(r.Bias), decimal(r.MAE), decimal(r.RMSE), decimal(r.Worst), decimal(r.Coverage), excluded, decimal(value), status, textCell(note), a.Generated.Format(time.RFC3339Nano), a.Dataset, label, basis, confirmation})
+		row := []string{strconv.FormatInt(a.Run.ID, 10), a.Run.Template, textCell(a.Run.Site), a.Version, a.Cutoff.Format(time.RFC3339Nano), stepNumber(r.Step), textCell(r.Node), textCell(r.Field), textCell(r.Unit), r.Basis, decimal(r.Reference), textCell(r.ReferenceUnit), strconv.Itoa(r.Count), decimal(r.Mean), decimal(r.Median), decimal(r.SD), decimal(r.Min), decimal(r.Max), decimal(r.Range), decimal(r.P05), decimal(r.P95), decimal(r.MAD), decimal(r.Bias), decimal(r.MAE), decimal(r.RMSE), decimal(r.Worst), decimal(r.Coverage), excluded, decimal(value), status, textCell(note), a.Generated.Format(time.RFC3339Nano), a.Dataset, label, basis, confirmation, r.Provenance}
+		extra := make([]string, 19)
+		if o := r.Observation; o != nil {
+			for i, v := range []any{o.Duration, o.Expected, o.Longest, o.Gaps, o.Segments, o.Interrupted, o.Warmups, o.WarmSamples} {
+				extra[i] = fmt.Sprint(v)
+			}
+			if c := o.Range; c != nil {
+				for i, v := range []any{c.Revision, c.Provisional, c.Dry, c.Wet, c.Eligible, c.BeyondDry, c.AtDry, c.Within, c.AtWet, c.BeyondWet, decimal(c.Clamped)} {
+					extra[8+i] = fmt.Sprint(v)
+				}
+			}
+		}
+		w.Write(append(row, extra...))
+	}
+	write(measurementResult{Field: "Warning states", Basis: "context"}, nil, a.Warnings.Final, a.Warnings.summary())
+	p := a.Run.Parameters
+	parameter := func(name, unit, source string, v *float64) {
+		write(measurementResult{Field: name, Basis: "parameter", Unit: unit, Provenance: sourceLabel(v, source)}, v, "", attributed(v, unit, source))
+	}
+	if a.Run.Template == "EXP-02" || a.Run.Template == "EXP-04" {
+		parameter("Pivot distance", "mm", p.LengthSource, p.Length)
+	}
+	if a.Run.Template == "EXP-05B" {
+		parameter("Initial soil mass", "g", p.MassSource, p.Mass)
+		parameter("Insertion depth", "mm", p.DepthSource, p.Depth)
+		if p.InitialMoisture != "" {
+			write(measurementResult{Field: "Initial moisture", Basis: "parameter"}, nil, "", p.InitialMoisture)
+		}
+	}
+	for _, e := range a.Actions {
+		if e.Type == "clarification" {
+			write(measurementResult{Field: "Retrospective clarification", Basis: "note"}, nil, "", iso(e.At)+" · "+e.Notes)
+		} else if e.Type == "marker" {
+			write(measurementResult{Field: e.Label, Step: e.Step, Node: e.Node, Unit: e.Unit, Basis: "marker", Provenance: sourceLabel(e.Value, e.Provenance)}, e.Value, "", iso(e.At)+" · "+e.Notes)
+		}
 	}
 	for _, r := range a.Results {
 		status := "available"
@@ -238,7 +298,11 @@ func (a *analysis) resultsCSV(out io.Writer) {
 		if m.Value == nil {
 			status = "unavailable"
 		}
-		write(measurementResult{Node: m.Node, Step: m.Step, Field: m.Name, Unit: m.Unit, Basis: "indicator"}, m.Value, status, m.Note)
+		r := measurementResult{Node: m.Node, Step: m.Step, Field: m.Name, Unit: m.Unit, Basis: "indicator"}
+		if m.Step > 0 {
+			r.Provenance = a.Run.source(a.Run.Steps[m.Step-1])
+		}
+		write(r, m.Value, status, m.Note)
 	}
 	for _, s := range a.Streams {
 		note := fmt.Sprintf("%d received, %d valid, %d expected", s.Count, s.Valid, s.Expected)
@@ -389,7 +453,11 @@ func (a *analysis) markdown(w io.Writer) {
 	out("\n## Procedure\n\n")
 	procedure := reportTable{Headers: []string{"Local time", "Action"}}
 	for i, e := range a.Actions {
-		procedure.Rows = append(procedure.Rows, []string{stamp(e.At), v.Actions[i]})
+		when := stamp(e.At)
+		if e.Type == "clarification" {
+			when = date(e.At)
+		}
+		procedure.Rows = append(procedure.Rows, []string{when, v.Actions[i]})
 	}
 	table(procedure)
 	var refs [][]string
@@ -398,10 +466,10 @@ func (a *analysis) markdown(w io.Writer) {
 			continue
 		}
 		target := x.Plan.Steps[i]
-		actual := quantityText(s.Value, s.Unit)
+		actual := attributed(s.Value, s.Unit, s.Provenance)
 		if s.AppliedTarget {
-			actual += " applied as suggested"
-		} else if s.Confirmed != 0 && s.Value == nil {
+			actual = quantityText(s.Value, s.Unit) + " applied as suggested"
+		} else if s.Confirmed != 0 && s.Value == nil && s.Provenance == "" {
 			actual = "Action only"
 		}
 		status := s.Status
@@ -448,36 +516,33 @@ func (a *analysis) markdown(w io.Writer) {
 		}
 		table(t)
 	}
-	wlog := a.Warnings
-	if wlog.Highest != "Unknown" || len(wlog.Samples)+len(wlog.Decisions) > 0 {
-		out("## Site assessment\n\n")
-		if x.Context.Scoring != "" {
-			out("Scoring %s v%d", md(x.Context.Scoring), x.Context.ScoringVersion)
-			if x.Context.Warning != "" {
-				out(" · Warning %s v%d · %s", md(x.Context.Warning), x.Context.WarningVersion, md(x.Context.Mode))
-			}
-			out("\n\n")
+	out("## Site assessment\n\n")
+	if x.Context.Scoring != "" {
+		out("Scoring %s v%d", md(x.Context.Scoring), x.Context.ScoringVersion)
+		if x.Context.Warning != "" {
+			out(" · Warning %s v%d · %s", md(x.Context.Warning), x.Context.WarningVersion, md(x.Context.Mode))
 		}
-		out("Confirmed transitions · %d · Highest recorded state · %s\n\n", wlog.Transitions, md(wlog.Highest))
-		for _, t := range v.Detail {
-			if t.Title == "Site assessment" {
-				t.Title = ""
-				table(t)
-			}
-		}
-		var decisions [][]string
-		for _, e := range wlog.Decisions {
-			label := strings.TrimSpace(decisionLabel(e))
-			if e.Kind == "configuration" {
-				label = "Configuration changed · " + label
-			}
-			decisions = append(decisions, []string{stamp(e.At), label, elapsedText(e.Confirmation)})
-		}
-		var decisionTables []reportTable
-		addTable(&decisionTables, "", []string{"Time", "Recorded decision", "Candidate to confirmation (s)"}, decisions)
-		for _, t := range decisionTables {
+		out("\n\n")
+	}
+	out("%s\n\n", md(v.WarningSummary))
+	for _, t := range v.Detail {
+		if t.Title == "Site assessment" {
+			t.Title = ""
 			table(t)
 		}
+	}
+	var decisions [][]string
+	for _, e := range a.Warnings.Decisions {
+		label := strings.TrimSpace(decisionLabel(e))
+		if e.Kind == "configuration" {
+			label = "Configuration changed · " + label
+		}
+		decisions = append(decisions, []string{stamp(e.At), label, elapsedText(e.Confirmation)})
+	}
+	var decisionTables []reportTable
+	addTable(&decisionTables, "", []string{"Time", "Recorded decision", "Candidate to confirmation (s)"}, decisions)
+	for _, t := range decisionTables {
+		table(t)
 	}
 	out("## Delivery and data completeness\n\n")
 	var delivery [][]string

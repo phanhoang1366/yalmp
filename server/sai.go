@@ -27,6 +27,7 @@ type saiMetric struct {
 	Active           *int64   `json:"active_ms,omitempty"`
 }
 type saiFeature struct {
+	Range *calibration.SoilRange `json:"calibration_range,omitempty"`
 	// Preserve the exact acquisition behind the selected measurement.
 	clock evidenceClock
 	saiMetric

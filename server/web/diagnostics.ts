@@ -194,6 +194,14 @@ export function diagnostics(root: HTMLElement, n: Station, timing?: Delivery) {
       "Soil signal",
       [
         ["Quality", signal.quality],
+        ["Raw ADC range", rangeLabel(signal.raw_range) || undefined],
+        [
+          "Filtered ADC range",
+          signal.range
+            ? rangeLabel(signal.range.status) +
+              (signal.range.clamped ? " · Relative value limited" : "")
+            : undefined,
+        ],
         ["Median window", signal.samples + " of " + signal.required],
         ["Window span", signal.span_ms / 1000, "s"],
         ["Recent reversals", signal.disturbances],
@@ -246,3 +254,4 @@ export function diagnostics(root: HTMLElement, n: Station, timing?: Delivery) {
     true,
   );
 }
+import { rangeLabel } from "./ui";

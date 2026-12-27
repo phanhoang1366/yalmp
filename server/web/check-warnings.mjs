@@ -55,6 +55,7 @@ try {
         mqtt_session_present: true,
         mqtt_backpressure: 0,
       };
+      const resetRequests = [];
       let pending = 0,
         overlap = false,
         gate;
@@ -76,6 +77,40 @@ try {
         const q = u.searchParams;
         let json = [];
         switch (u.pathname.slice("/api/v1/".length)) {
+          case "warnings/east/reset": {
+            const request = route.request();
+            resetRequests.push([
+              request.method(),
+              request.headers()["x-slopewatch-action"],
+              request.postDataJSON(),
+            ]);
+            if (resetRequests.length === 1)
+              return route.fulfill({ status: 409 });
+            history.events.unshift({
+              id: 10,
+              at: warnings.now,
+              site: "east",
+              policy_digest: "current",
+              detail: {
+                state: "UNASSESSED",
+                previous_state: "WARNING",
+                reset: {
+                  actor: "operator",
+                  reason: request.postDataJSON().reason,
+                  previous_transition_id: 9,
+                },
+              },
+            });
+            Object.assign(east, {
+              state: "UNASSESSED",
+              last_rule: "administrative_reset",
+              last_transition_id: 10,
+              entered_at: warnings.now,
+            });
+            warnings.reset_tokens = {};
+            json = { id: 10, site: "east", state: "UNASSESSED" };
+            break;
+          }
           case "warnings":
             if (++pending > 1) overlap = true;
             if (gate) await gate;
@@ -373,6 +408,14 @@ try {
       );
       await check("recovering");
       warnings.sites.east = east;
+      const soilEvidence = east.assessment.features.S;
+      Object.assign(soilEvidence.calibration, { dry_adc: 3260, wet_adc: 1270 });
+      soilEvidence.calibration_range = {
+        input_adc: 1189,
+        status: "beyond_wet_reference",
+        clamped: true,
+      };
+      soilEvidence.components.level.value = 100;
       sites.sites[0].nodes[1].id = "probe-01";
       await page.reload();
       await wait("#decision", "64.5 / 100");
@@ -382,6 +425,10 @@ try {
       assert.match(await text("#contributions"), /26.25 \/ 35/);
       assert.match(await text("#contributions"), /3\.20 pp\/min/);
       assert.match(await text("#contributions"), /Provisional calibration/);
+      assert.match(
+        await text("#contributions"),
+        /Beyond wet reference.*ADC changes/,
+      );
       assert.match(await text("#traceLegend"), /Asia\/(Ho_Chi_Minh|Saigon)/);
       assert(
         (await page.locator("#sitePlot .SAI").getAttribute("d")).split("M")
@@ -603,6 +650,59 @@ try {
       assert.match(await text("#decision"), /WARNING · Retained/);
       assert.doesNotMatch(await text("#decision"), /NORMAL/);
       failure = false;
+      await refresh();
+      assert(await page.locator("#resetWarning").isHidden());
+      east.quality = east.summary.state = "paused";
+      east.summary.maintenance = 2;
+      east.summary.eligible = 0;
+      await refresh();
+      assert(await page.locator("#resetWarning").isHidden());
+      warnings.reset_tokens = { east: "previous" };
+      await refresh();
+      await page.locator("#resetWarning summary").click();
+      await page.fill("#resetReason", "Old draft");
+      await page.check("#resetConfirm");
+      warnings.reset_tokens.east = "latest";
+      await refresh();
+      assert.equal(await page.inputValue("#resetReason"), "");
+      assert(!(await page.isChecked("#resetConfirm")));
+      await page.locator("#resetWarning summary").click();
+      const why = "Replaced <mount> & checked alignment";
+      await page.fill("#resetReason", why);
+      const save = page.getByRole("button", { name: "Confirm reset" });
+      await save.click();
+      assert.equal(resetRequests.length, 0);
+      await page.check("#resetConfirm");
+      await refresh();
+      assert.equal(await page.inputValue("#resetReason"), why);
+      await check("reset");
+      await save.click();
+      await wait("#resetStatus", "Warning or maintenance changed");
+      assert(!(await page.isChecked("#resetConfirm")));
+      assert.deepEqual(resetRequests, [
+        [
+          "POST",
+          "warning-reset",
+          { token: "latest", confirm: true, reason: why },
+        ],
+      ]);
+      await page.check("#resetConfirm");
+      await save.click();
+      await wait("#decision", "Administrative reset");
+      assert(await page.locator("#resetWarning").isHidden());
+      await wait("#transitions", "Administrative reset");
+      await page.locator("#decision .entry").click();
+      await wait("#transitions", why);
+      assert.equal(await page.locator("#transitions mount").count(), 0);
+      assert.equal(resetRequests.length, 2);
+      Object.assign(east, {
+        state: "WARNING",
+        last_rule: "inclination_warning",
+        last_transition_id: 9,
+        quality: "unavailable",
+      });
+      east.summary.state = "unavailable";
+      delete warnings.reset_tokens;
       await refresh();
       block = new Promise((resolve) => (release = resolve));
       await page.selectOption("#siteRange", "1440");

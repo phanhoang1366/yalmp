@@ -133,6 +133,16 @@ func (n notifications) transition(c warningChange) string {
 }
 
 func (n notifications) record(ctx context.Context, tx *sql.Tx, c warningChange) error {
+	if c.reset != nil {
+		// End the old episode without claiming a recovery. Preserve receipts
+		// and let an already in-flight acceptance be recorded as usual.
+		if _, err := tx.ExecContext(ctx, `UPDATE notifications SET status='suppressed',error='Administrative warning reset'
+ WHERE site=? AND status IN ('pending','retrying','sending')`, c.view.Site); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM notification_sites WHERE site=?", c.view.Site)
+		return err
+	}
 	if n.modeName() == "disabled" {
 		return nil
 	}

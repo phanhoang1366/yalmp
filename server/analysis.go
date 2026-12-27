@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const analysisVersion = "1.1"
+const analysisVersion = "1.2"
 const (
 	maxAnalysisRows = 360000
 	maxStreamRows   = 150000
@@ -28,16 +28,18 @@ var errAnalysisLimit = errors.New("run exceeds the analysis limits")
 var errRunning = errors.New("finish or abort the experiment before analysis")
 
 type measurementResult struct {
-	Node          string         `json:"node"`
-	Step          int            `json:"step,omitempty"`
-	Field         string         `json:"field"`
-	Unit          string         `json:"unit"`
-	Basis         string         `json:"basis"`
-	Reference     *float64       `json:"reference"`
-	ReferenceUnit string         `json:"reference_unit,omitempty"`
-	Coverage      *float64       `json:"coverage_pct"`
-	Excluded      map[string]int `json:"excluded,omitempty"`
-	Reason        string         `json:"reason,omitempty"`
+	Provenance    string             `json:"reference_provenance,omitempty"`
+	Observation   *observationWindow `json:"observation,omitempty"`
+	Node          string             `json:"node"`
+	Step          int                `json:"step,omitempty"`
+	Field         string             `json:"field"`
+	Unit          string             `json:"unit"`
+	Basis         string             `json:"basis"`
+	Reference     *float64           `json:"reference"`
+	ReferenceUnit string             `json:"reference_unit,omitempty"`
+	Coverage      *float64           `json:"coverage_pct"`
+	Excluded      map[string]int     `json:"excluded,omitempty"`
+	Reason        string             `json:"reason,omitempty"`
 	statistics
 	accuracy
 }
@@ -169,12 +171,12 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 	}
 	if x.Template == "EXP-01" {
 		a.to = x.Steps[0].ObserveUntil
-		a.Methods = append(a.Methods, "Stationary statistics stop at the observation deadline or earlier departure. Variation describes precision only.")
+		a.Methods = append(a.Methods, "Stationary statistics stop at the observation deadline or earlier departure. Variation describes precision only. Warning decisions cover the full run.")
 	}
 	if x.Template == "EXP-02" || x.Template == "EXP-04" {
 		a.note("Relative inclination is unsigned. Compare only with an independent rise from horizontal.")
 		uncertainty := x.Parameters.Uncertainty
-		if uncertainty == nil {
+		if uncertainty == nil || x.Parameters.Length == nil {
 			a.note("Reference uncertainty was not recorded.")
 		} else {
 			length := *x.Parameters.Length
@@ -311,6 +313,10 @@ type archivedDecision struct {
 	Components   map[string]float64 `json:"contributions,omitempty"`
 }
 type warningReport struct {
+	Origin      string             `json:"initial_source"`
+	Final       string             `json:"final"`
+	HighestNew  string             `json:"highest_new,omitempty"`
+	Retained    *bool              `json:"retained_at_start,omitempty"`
 	Samples     []assessmentSample `json:"samples"`
 	Decisions   []archivedDecision `json:"decisions"`
 	Initial     string             `json:"initial"`
@@ -326,7 +332,7 @@ func (w *warningReport) stateAt(t int64) string {
 		if e.At > t {
 			break
 		}
-		if e.Kind == "transition" {
+		if e.Kind == "transition" || e.Kind == "reset" {
 			state = e.State
 		}
 	}
@@ -336,18 +342,23 @@ func (w *warningReport) stateAt(t int64) string {
 func (a *analysis) loadWarnings(ctx context.Context, tx *sql.Tx) error {
 	w := &a.Warnings
 	w.Initial = a.Run.Context.State
+	w.Origin = "start snapshot"
 	var state string
 	err := tx.QueryRowContext(ctx, `SELECT detail->>'state' FROM warning_events WHERE site=? AND kind='transition' AND at<? ORDER BY at DESC,id DESC LIMIT 1`, a.Run.Site, a.from).Scan(&state)
 	if err == nil {
 		w.Initial = state
+		w.Origin = "earlier decision"
 	} else if err != sql.ErrNoRows {
 		return err
 	}
-	if w.Initial == "" {
-		w.Initial = "Unknown"
+	if w.Initial == "" || w.Origin == "start snapshot" && a.Run.Context.Evaluated > a.from {
+		w.Initial, w.Origin = "Unknown", "unavailable"
+	} else if w.Initial == a.Run.Context.State {
+		w.Retained = a.Run.Context.Retained
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,at,kind,policy,detail->>'previous_state',detail->>'state',detail->'reasons',detail->'candidate',detail->'$.assessment.features'
- FROM warning_events WHERE site=? AND kind IN ('transition','configuration') AND at>=? AND at<? ORDER BY at,id LIMIT ?`, a.Run.Site, a.from, a.to, maxDecisions+1)
+	rows, err := tx.QueryContext(ctx, `SELECT id,at,CASE WHEN detail->'reset' IS NOT NULL THEN 'reset' ELSE kind END,
+ policy,detail->>'previous_state',detail->>'state',detail->'reasons',detail->'candidate',detail->'$.assessment.features'
+ FROM warning_events WHERE site=? AND kind IN ('transition','configuration') AND at>=? AND at<? ORDER BY at,id LIMIT ?`, a.Run.Site, a.from, *a.Run.Ended, maxDecisions+1)
 	if err != nil {
 		return err
 	}
@@ -397,7 +408,7 @@ func (a *analysis) loadWarnings(ctx context.Context, tx *sql.Tx) error {
 		if e.Policy != a.Run.Context.Policy {
 			a.configStop = min(a.configStop, e.At)
 		}
-		if e.Kind != "transition" {
+		if e.Kind != "transition" && e.Kind != "reset" {
 			continue
 		}
 		if slices.Index(levels, e.State) >= watch && e.Previous == "NORMAL" {
@@ -413,7 +424,12 @@ func (a *analysis) loadWarnings(ctx context.Context, tx *sql.Tx) error {
 		w.StateMS[state] += e.At - prev
 		state = e.State
 		prev = e.At
-		w.Transitions++
+		if e.Kind == "transition" {
+			w.Transitions++
+			if slices.Index(levels, state) > slices.Index(levels, w.HighestNew) {
+				w.HighestNew = state
+			}
+		}
 		if slices.Index(levels, state) > slices.Index(levels, w.Highest) {
 			w.Highest = state
 		}
@@ -421,7 +437,8 @@ func (a *analysis) loadWarnings(ctx context.Context, tx *sql.Tx) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	w.StateMS[state] += a.to - prev
+	w.Final = state
+	w.StateMS[state] += *a.Run.Ended - prev
 	rows, err = tx.QueryContext(ctx, `SELECT at,sai,observed,coverage,quality,assessment_quality,policy FROM warning_samples
  WHERE site=? AND bucket BETWEEN ? AND ? AND at>=? AND at<? ORDER BY bucket LIMIT ?`, a.Run.Site, a.from/sampleInterval, a.to/sampleInterval, a.from, a.to, maxSamples+1)
 	if err != nil {
@@ -513,9 +530,31 @@ func (a *analysis) loadWarnings(ctx context.Context, tx *sql.Tx) error {
 }
 
 func decisionLabel(e archivedDecision) string {
+	if e.Kind == "reset" {
+		return e.Previous + " → " + e.State + " (administrative reset)"
+	}
 	s := strings.Join(e.Reasons, ", ")
 	if e.Candidate != nil {
 		s = strings.TrimSpace(e.Candidate.Rule + " " + s)
 	}
 	return fmt.Sprintf("%s → %s %s", e.Previous, e.State, s)
+}
+
+func (w warningReport) summary() string {
+	initial := w.Initial
+	if initial != "Unknown" {
+		initial += " (" + w.Origin
+		if slices.Index(levels, w.Initial) >= watch {
+			initial += ", already active"
+		}
+		if w.Retained != nil && *w.Retained {
+			initial += ", retained without current support"
+		}
+		initial += ")"
+	}
+	highest := w.HighestNew
+	if highest == "" {
+		highest = "None"
+	}
+	return fmt.Sprintf("Initial state · %s. New transitions · %d. Highest recorded · %s. Highest newly entered · %s. Final state · %s.", initial, w.Transitions, w.Highest, highest, w.Final)
 }

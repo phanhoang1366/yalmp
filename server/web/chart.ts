@@ -1,4 +1,5 @@
 import { axis, local, zone } from "./time";
+import { rangeLabel } from "./ui";
 import type { Station } from "./main";
 type Field = [string, string, string, number];
 type Bucket = {
@@ -6,11 +7,21 @@ type Bucket = {
     at: number;
     raw: number | null;
     filtered: number | null;
+    raw_range?: string;
+    filtered_range?: string;
     break?: boolean;
   }[];
   break?: boolean;
   steps?: { at: number; value: number | null }[];
   profile_version?: number;
+  soil_references?: {
+    dry: number;
+    wet: number;
+    provisional: boolean;
+    first: number;
+  };
+  low_range?: string;
+  high_range?: string;
   out_of_range?: boolean;
   at: number;
   end: number;
@@ -33,7 +44,19 @@ const metrics: Field[] = [
   ["pitch_deg", "Pitch", "°", 2],
 ];
 const maxNodes = 4;
-type Point = { at: number; value: number; split: boolean };
+type Point = { at: number; value: number; split: boolean; diagnostic?: string };
+function reference(b: Bucket, status?: string) {
+  const label = rangeLabel(status),
+    r = b.soil_references;
+  if (!label) return "";
+  return (
+    " · " +
+    label +
+    (r
+      ? ` · Dry ${r.dry} / wet ${r.wet} · ${r.provisional ? "Provisional " : ""}v${b.profile_version}`
+      : "")
+  );
+}
 function samples(line: Line, from: number, gap: number) {
   const points: Point[] = [];
   let split = true;
@@ -49,7 +72,15 @@ function samples(line: Line, from: number, gap: number) {
           split = true;
           continue;
         }
-        points.push({ at: pair.at, value, split: split || !!pair.break });
+        points.push({
+          at: pair.at,
+          value,
+          split: split || !!pair.break,
+          diagnostic: reference(
+            b,
+            line.field === "soil_raw" ? pair.raw_range : pair.filtered_range,
+          ),
+        });
         split = false;
       }
       continue;
@@ -73,8 +104,15 @@ function samples(line: Line, from: number, gap: number) {
     }
     const a = b.low_at ?? b.end,
       z = b.high_at ?? b.end;
-    const pair = [{ at: a, value: b.low }];
-    if (a !== z || b.high !== b.low) pair.push({ at: z, value: b.high });
+    const pair = [
+      { at: a, value: b.low, diagnostic: reference(b, b.low_range) },
+    ];
+    if (a !== z || b.high !== b.low)
+      pair.push({
+        at: z,
+        value: b.high,
+        diagnostic: reference(b, b.high_range),
+      });
     pair.sort((a, b) => a.at - b.at);
     for (const p of pair) {
       if (p.at < from) continue;
@@ -540,6 +578,33 @@ export class HistoryChart {
         `<text x="${x(t)}" y="250" text-anchor="${i === ticks ? "end" : i ? "middle" : "start"}">${time}</text>`,
       );
     }
+    let guides = false;
+    if (
+      !compared &&
+      (both || ["soil_raw", "soil_filtered"].includes(this.field.value))
+    ) {
+      for (let i = 0; i < primary.length; i++) {
+        const b = primary[i],
+          r = b.soil_references;
+        if (!r) continue;
+        while (
+          i + 1 < primary.length &&
+          primary[i + 1].profile_version === b.profile_version &&
+          primary[i + 1].soil_references
+        )
+          i++;
+        const end = primary[i].end;
+        if (end <= Math.max(from, r.first)) continue;
+        for (const key of ["dry", "wet"] as const) {
+          const v = r[key];
+          if (v < low || v > high) continue;
+          guides = true;
+          parts.push(
+            `<path stroke="currentColor" opacity=".7" stroke-dasharray="5 4" d="M${x(r.first)} ${y(v)}H${x(end)}"><title>${key} reference ${v} ADC · v${b.profile_version}</title></path>`,
+          );
+        }
+      }
+    }
     const info = new Map<number, string[]>();
     const add = (t: number, v: string) => {
       if (t >= from) info.set(t, [...(info.get(t) ?? []), v]);
@@ -604,7 +669,8 @@ export class HistoryChart {
                     ? p.value.toFixed(2)
                     : p.value) +
                 " " +
-                unit),
+                unit) +
+            (p.diagnostic ?? ""),
         );
       });
       parts.push(
@@ -660,6 +726,7 @@ export class HistoryChart {
       desc +
       " · " +
       zone +
+      (guides ? " · Dashed lines show calibration references" : "") +
       (primary.some((b) => b.out_of_range)
         ? " · Includes readings outside the reference range"
         : "") +
@@ -708,7 +775,8 @@ export class HistoryChart {
                 " (" +
                 (delta > 0 ? "+" : "") +
                 delta +
-                " ms)"
+                " ms)" +
+                (nearest.diagnostic ?? "")
               : "— no reading"),
         );
       }

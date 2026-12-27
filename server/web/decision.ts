@@ -1,4 +1,10 @@
-import { escapeText as esc, fixed, table } from "./ui";
+import {
+  escapeText as esc,
+  fixed,
+  table,
+  rangeLabel,
+  type SoilRange,
+} from "./ui";
 import { duration } from "./diagnostics";
 import { notice, deliveryStatus, type Receipt } from "./notifications";
 import type { Clock } from "./time";
@@ -27,8 +33,11 @@ type Feature = Metric & {
   available_weight: number;
   contribution: number | null;
   baseline_revision?: number;
+  calibration_range?: SoilRange;
   components?: Record<"level" | "trend", Metric>;
   calibration?: {
+    dry_adc?: number;
+    wet_adc?: number;
     version: number;
     reference: string;
     provisional: boolean;
@@ -164,6 +173,7 @@ export type View = {
   resets: { rule: string; node?: string; reason: string }[];
 };
 export type Warnings = {
+  reset_tokens?: Record<string, string>;
   notification_mode?: string;
   mode: string;
   now: number;
@@ -193,7 +203,12 @@ export type Transition = {
     state: string;
     quality: string;
     assessment_quality: string;
-    candidate: Candidate;
+    reset?: {
+      actor?: string;
+      reason?: string;
+      previous_transition_id: number;
+    };
+    candidate?: Candidate;
     last_evidence_at?: number;
     assessment: Assessment;
     movement: Movement[];
@@ -228,6 +243,7 @@ export const modeLabel = (mode: string) =>
       ? "Experimental mode"
       : words(mode);
 const messages: Record<string, string> = {
+  administrative_reset: "Administrative reset",
   initial_normal: "Initial monitoring conditions held",
   recovery_confirmed: "Recovery conditions held",
   progressive_critical: "Progressive movement confirmed",
@@ -677,7 +693,7 @@ export function decision(v: View, w: Warnings, clock: Clock, stale: string) {
  }
  </div></div>
  ${
-   initial
+   initial && v.last_rule !== "administrative_reset"
      ? ""
      : `<div class="decisionTimes">
  ${v.entered_at ? `<div><small>Entered${stale ? "" : " · " + duration(v.time_in_state_ms / 1000) + " in state"}</small>${stamp(v.entered_at)}</div>` : ""}
@@ -762,6 +778,9 @@ export function contributions(r: Assessment, clock: Clock, minimum?: number) {
             ? `<small>Provisional calibration${key === "S" && f.components ? " for level and trend" : ""}</small>`
             : ""),
         measurement(m) +
+          (title === names.S && f.calibration_range?.clamped
+            ? `<small>${rangeLabel(f.calibration_range.status)}. Further ADC changes may leave the relative level unchanged.</small>`
+            : "") +
           (exclusions.length
             ? exclusions.join("")
             : status
@@ -796,6 +815,15 @@ export function contributions(r: Assessment, clock: Clock, minimum?: number) {
     } else metric(names[key], f, f.weight, f.contribution);
     if (f.calibration) {
       const c = f.calibration;
+      if (
+        key === "S" &&
+        f.calibration_range &&
+        c.dry_adc != null &&
+        c.wet_adc != null
+      )
+        more.push(
+          `<li>${esc(f.calibration_range.input_adc)} filtered ADC · ${rangeLabel(f.calibration_range.status)} · Dry ${esc(c.dry_adc)} / wet ${esc(c.wet_adc)}</li>`,
+        );
       more.push(
         `<li>${names[key]} · ${esc(f.node ?? "")} · ${esc(c.reference)} v${c.version} · ${esc(c.method)} · ${esc(c.effective_at)}${c.provisional ? " · provisional" : ""}</li>`,
       );
@@ -818,6 +846,14 @@ export function transition(
   const d = e.detail,
     c = d.candidate,
     r = d.assessment;
+  if (d.reset) {
+    const reset = d.reset;
+    return `<details data-key="event-${e.id}"><summary><span>${esc(clock.stamp(e.at))}</span><b>${esc(stateName(d.previous_state))} → ${level(d.state)}</b><span>Administrative reset</span></summary>
+ <p>Reset #${e.id} during site maintenance · Previous decision #${reset.previous_transition_id}</p>
+ ${reset.actor ? `<p>${esc(reset.actor)} · ${esc(reset.reason)}</p>` : ""}
+ <small>Physical recovery was unconfirmed. No recovery notification was sent.</small></details>`;
+  }
+  if (!c) return `<p>Decision #${e.id} · Evidence unavailable</p>`;
   const sources = [
     ...new Set(Object.keys(c.evidence).map((k) => k.split("/")[0])),
   ];

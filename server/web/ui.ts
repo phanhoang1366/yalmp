@@ -1,3 +1,25 @@
+export type SoilRange = { status: string; input_adc: number; clamped: boolean };
+export function rangeLabel(status?: string) {
+  switch (status) {
+    case "within_range":
+      return "Within range";
+    case "at_dry_reference":
+      return "At dry reference";
+    case "at_wet_reference":
+      return "At wet reference";
+    case "beyond_dry_reference":
+      return "Beyond dry reference";
+    case "beyond_wet_reference":
+      return "Beyond wet reference";
+    case "calibration_unavailable":
+      return "Calibration unavailable";
+    case "invalid_input":
+      return "Invalid reading";
+    default:
+      return "";
+  }
+}
+
 // Round before adding a sign so a tiny trend never reads as ±0.00.
 export function fixed(n: number, digits = 2, signed = false) {
   const value = n.toFixed(digits);

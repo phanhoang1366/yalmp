@@ -4,6 +4,8 @@ import type { Detail, Run } from "./recorder";
 
 type NumberOrNull = number | null;
 type Row = {
+  reference_provenance?: string;
+  observation?: { interrupted: boolean; derivations_withheld?: boolean };
   node: string;
   field: string;
   unit: string;
@@ -92,6 +94,7 @@ type ReportTable = { title: string; headers: string[]; rows: string[][] };
 type Analysis = {
   dataset_id: string;
   presentation: {
+    warning_summary: string;
     objective: string;
     timezone: string;
     conditions?: string[];
@@ -256,7 +259,10 @@ function render(a: Analysis, url: string) {
     rows
       .filter((r) => !groups.includes(r))
       .map((r) => [
-        label(r) + small(esc(r.basis)),
+        label(r) +
+          small(
+            esc([r.basis, r.reference_provenance].filter(Boolean).join(" · ")),
+          ),
         num(r.min),
         num(r.median),
         num(r.max),
@@ -367,14 +373,14 @@ function render(a: Analysis, url: string) {
     })),
     ...(w.decisions ?? []).map((d) => ({
       at: d.at,
-      kind: d.kind,
+      kind: d.kind === "reset" ? "Administrative reset" : d.kind,
       label: [
         d.previous_state + " → " + d.state,
         d.candidate?.rule,
         d.confirmation_ms != null
           ? "confirmation " + sec(d.confirmation_ms)
           : "",
-        d.reasons?.join(", "),
+        d.kind === "reset" ? "" : d.reasons?.join(", "),
         pairs(d.contributions),
       ]
         .filter(Boolean)
@@ -435,7 +441,7 @@ function render(a: Analysis, url: string) {
  <small>${esc(a.availability)} · ${a.observation_count} stored readings · ${esc(clock.zone)} · cutoff ${stamp(Date.parse(a.data_cutoff))}</small>
  ${a.limitations
    .filter((s) =>
-     /Incomplete|change|expire|disturbance|No assessment|unsupported|No .*measurements/.test(
+     /Incomplete|Interrupted|change|expire|No assessment|Configured or supported|No eligible|No .*measurements|exceeded/.test(
        s,
      ),
    )
@@ -443,7 +449,7 @@ function render(a: Analysis, url: string) {
    .join("")}
  ${trial ? fold("Action windows", trial) : ""}
  ${fold("Observation intervals and additional statistics", renderTables(view.detail?.filter((t) => t.title !== "Site assessment")))}
- ${fold("Site assessment and warnings", `<p>${w.transitions} confirmed transitions · highest state ${esc(w.highest)}<br>${pairs(w.state_ms, 1000, " s")}</p><small>Assessment quality · ${pairs(w.quality_ms, 1000, " s")}</small>` + renderTables(view.detail?.filter((t) => t.title === "Site assessment")))}
+ ${fold("Site assessment and warnings", `<p>${esc(view.warning_summary)}<br>${pairs(w.state_ms, 1000, " s")}</p><small>Assessment quality · ${pairs(w.quality_ms, 1000, " s")}</small>` + renderTables(view.detail?.filter((t) => t.title === "Site assessment")))}
  ${fold("Actions, warning decisions and gaps", timeTable)}
  ${fold("Delivery and completeness", delivery)}
  ${fold("Distribution and exclusions", detailed)}
@@ -481,6 +487,11 @@ function setupPlot(a: Analysis) {
             r.node === node &&
             r.field === field &&
             r.basis === "step" &&
+            !(
+              field === "Soil filtered" &&
+              (r.observation?.interrupted ||
+                r.observation?.derivations_withheld)
+            ) &&
             r.reference != null &&
             r[result] != null,
         )
@@ -541,7 +552,9 @@ function setupPlot(a: Analysis) {
         );
     const decisions = horizontal
       ? []
-      : (a.warnings.decisions ?? []).filter((d) => d.kind === "transition");
+      : (a.warnings.decisions ?? []).filter(
+          (d) => d.kind === "transition" || d.kind === "reset",
+        );
     const times = new Set<number>([...markers, ...decisions].map((e) => e.at));
     const boundaries = new Map<number, string[]>();
     const record = (at: number, text: string) => {
@@ -650,7 +663,8 @@ function setupPlot(a: Analysis) {
     if (boundaries.size) legend.push("Dotted · observation limits");
     if (!horizontal && run.parameters.settle_s)
       legend.push("Shading · settling");
-    if (refs.length) legend.push("Dashed · confirmed angle");
+    if (refs.length)
+      legend.push("Dashed · entered reference (see source by step)");
     for (const s of refs) {
       const v = y(s.angle_deg!);
       svg.push(

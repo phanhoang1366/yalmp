@@ -49,6 +49,33 @@
         <p id="siteNotice" role="status"></p>
         <div id="siteContent" hidden>
           <div id="decision"></div>
+          <details id="resetWarning" hidden>
+            <summary>Reset warning assessment</summary>
+            <form>
+              <p id="resetEffect"></p>
+              <p>
+                Baselines and history stay intact. Assessment resumes with fresh
+                observations after maintenance. No recovery notification will be
+                sent.
+              </p>
+              <label for="resetReason">Reason for reset</label>
+              <input
+                id="resetReason"
+                type="text"
+                maxlength="160"
+                required
+                autocomplete="off"
+              />
+              <label
+                ><input id="resetConfirm" type="checkbox" required /> I
+                understand that resetting the warning does not confirm
+                recovery.</label
+              >
+              <button type="submit">Confirm reset</button>
+              <button type="button" id="resetCancel">Cancel</button>
+            </form>
+          </details>
+          <p id="resetStatus" role="status"></p>
           <div id="contributions"></div>
           <div id="timeline">
             <div class="line">

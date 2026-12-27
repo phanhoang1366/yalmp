@@ -203,6 +203,12 @@ func (s *runStream) matchTrials() {
 		return
 	}
 	fault := s.a.Run.Template == "EXP-07"
+	if !fault && r.Kind == "MOT" && s.n.unsupported("accelerometer") {
+		return
+	}
+	if !fault && r.Kind == "ENV" && (s.n.unsupported("surface_wetness") || s.channels["Rain"] == nil) && (s.n.unsupported("soil_moisture") || s.channels["Soil raw"] == nil) {
+		return
+	}
 	index := func(at int64) int {
 		return sort.Search(len(s.events), func(i int) bool { return s.events[i].at >= at })
 	}
@@ -257,7 +263,7 @@ func (s *runStream) matchTrials() {
 				*m.Impacts += e.impacts
 				*m.Starts += e.starts
 			}
-			if e.impacts+e.starts > 0 && m.ResponseMS == nil && !fault && (s.a.Run.Template == "EXP-03" || t.Label == "Transient impact") {
+			if e.impacts+e.starts > 0 && m.ResponseMS == nil && m.Note == "" && !fault && (s.a.Run.Template == "EXP-03" || t.Label == "Transient impact") {
 				dt := e.at - t.At
 				if dt == 0 {
 					m.Note = "Same timestamp as marker"
@@ -283,6 +289,9 @@ func (s *runStream) matchTrials() {
 			}
 		} else {
 			points := func(name string) []seriesPoint {
+				if s.n.unsupported(sensorForField[name]) {
+					return nil
+				}
 				if c := s.channels[name]; c != nil {
 					return subSeries(c.points, t.At, t.Until)
 				}
@@ -319,7 +328,7 @@ func (s *runStream) matchTrials() {
 					}
 				}
 			}
-			if t.Label == "Wet rain plate" && r.Kind == "ENV" {
+			if t.Label == "Wet rain plate" && r.Kind == "ENV" && !s.n.unsupported("surface_wetness") {
 				plate := s.plateWindow(t.At, t.Until)
 				if plate.Wet != nil {
 					m.Note = "First wet observation · preceding state unknown"
@@ -339,6 +348,22 @@ func (s *runStream) matchTrials() {
 				m.Note = "Event also observed just before marker · ambiguous"
 				m.ResponseMS = nil
 			}
+			// A post-outage detection can be counted, but cannot time a response.
+			last := t.At
+			for _, e := range s.events[lo:hi] {
+				if !e.valid || e.at-last > r.Period*3/2 {
+					if m.ResponseMS != nil && *m.ResponseMS >= e.at-t.At {
+						m.ResponseMS = nil
+						m.Note = "Timing indeterminate across an observation gap"
+					}
+					if m.ReturnMS != nil && *m.ReturnMS >= e.at-t.At {
+						m.ReturnMS = nil
+						m.Note = "Timing indeterminate across an observation gap"
+					}
+					break
+				}
+				last = e.at
+			}
 		}
 		if m.Valid == 0 {
 			m.Note = "No valid observations in window"
@@ -355,7 +380,11 @@ func (a *analysis) finishTrials() {
 		labels = appendUnique(labels, t.Label)
 	}
 	for _, label := range labels {
-		for _, node := range a.Run.Nodes {
+		for _, n := range a.Run.Context.Participants {
+			if n.unsupported("accelerometer") {
+				continue
+			}
+			node := n.ID
 			count, valid, hits, vibs, escalated := 0, 0, 0, 0, 0
 			for _, t := range a.Trials {
 				if t.Label != label || t.Target != "" && t.Target != node {

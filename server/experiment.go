@@ -61,13 +61,17 @@ func templates() []experimentTemplate {
 }
 
 type experimentParameters struct {
-	Length      *float64 `json:"length_mm,omitempty"`
-	Uncertainty *float64 `json:"height_uncertainty_mm,omitempty"`
-	Settle      *int     `json:"settle_s,omitempty"`
-	Observe     *int     `json:"observe_s,omitempty"`
-	Mass        *float64 `json:"soil_mass_g,omitempty"`
-	Depth       *float64 `json:"depth_mm,omitempty"`
-	Soil        string   `json:"soil,omitempty"`
+	LengthSource    string   `json:"length_source,omitempty"`
+	MassSource      string   `json:"soil_mass_source,omitempty"`
+	DepthSource     string   `json:"depth_source,omitempty"`
+	InitialMoisture string   `json:"initial_moisture,omitempty"`
+	Length          *float64 `json:"length_mm,omitempty"`
+	Uncertainty     *float64 `json:"height_uncertainty_mm,omitempty"`
+	Settle          *int     `json:"settle_s,omitempty"`
+	Observe         *int     `json:"observe_s,omitempty"`
+	Mass            *float64 `json:"soil_mass_g,omitempty"`
+	Depth           *float64 `json:"depth_mm,omitempty"`
+	Soil            string   `json:"soil,omitempty"`
 }
 
 type experimentStart struct {
@@ -80,6 +84,7 @@ type experimentStart struct {
 }
 
 type experimentAction struct {
+	Provenance    string   `json:"provenance,omitempty"`
 	AppliedTarget bool     `json:"applied_target,omitempty"`
 	Type          string   `json:"type"`
 	Step          int      `json:"step,omitempty"`
@@ -91,6 +96,7 @@ type experimentAction struct {
 }
 
 type experimentStep struct {
+	Provenance    string   `json:"provenance,omitempty"`
 	AppliedTarget bool     `json:"applied_target,omitempty"`
 	Started       int64    `json:"started_at,omitempty"`
 	Confirmed     int64    `json:"confirmed_at,omitempty"`
@@ -184,14 +190,18 @@ func (a *app) newExperiment(in experimentStart, t int64) (experiment, error) {
 	}
 	p := in.Parameters
 	if x.Template == "EXP-02" || x.Template == "EXP-04" {
-		if p.Length == nil {
+		if !validSource(p.LengthSource, p.Length) {
+			return x, badExperiment
+		}
+		if p.Length == nil && p.LengthSource == "" {
+			p.LengthSource = "suggested"
 			v := 300.
 			p.Length = &v
 		}
-		if !(*p.Length > 0 && *p.Length <= 100000) || p.Uncertainty != nil && !(*p.Uncertainty > 0 && *p.Uncertainty <= *p.Length) {
+		if p.Length != nil && !(*p.Length > 0 && *p.Length <= 100000) || p.Uncertainty != nil && (p.Length == nil || !(*p.Uncertainty > 0 && *p.Uncertainty <= *p.Length)) {
 			return x, badExperiment
 		}
-	} else if p.Length != nil || p.Uncertainty != nil {
+	} else if p.Length != nil || p.Uncertainty != nil || p.LengthSource != "" {
 		return x, badExperiment
 	}
 	environment := x.Template == "EXP-05A" || x.Template == "EXP-05B"
@@ -217,7 +227,8 @@ func (a *app) newExperiment(in experimentStart, t int64) (experiment, error) {
 	} else if p.Observe != nil {
 		return x, badExperiment
 	}
-	if (p.Mass != nil || p.Depth != nil || p.Soil != "") && x.Template != "EXP-05B" || !experimentText(p.Soil, 240) ||
+	if (p.Mass != nil || p.Depth != nil || p.Soil != "" || p.MassSource != "" || p.DepthSource != "" || p.InitialMoisture != "") && x.Template != "EXP-05B" || !experimentText(p.Soil, 240) ||
+		!experimentText(p.InitialMoisture, 100) || !validSource(p.MassSource, p.Mass) || !validSource(p.DepthSource, p.Depth) ||
 		p.Mass != nil && !(*p.Mass > 0 && *p.Mass <= 1e7) || p.Depth != nil && !(*p.Depth >= 0 && *p.Depth <= 100000) {
 		return x, badExperiment
 	}
@@ -250,22 +261,24 @@ func (x *experiment) confirm(s *experimentStep, e experimentAction, t int64) err
 	if s.Confirmed != 0 || x.Template == "EXP-01" {
 		return wrongStep
 	}
-	if e.Value == nil && x.Template != "EXP-05A" {
+	if e.Value == nil && x.Template != "EXP-05A" && e.Provenance == "" {
 		return badExperiment
 	}
 	settle, observe := 0, 0
 	switch x.Template {
 	case "EXP-02", "EXP-04":
-		angle := *e.Value
-		if e.Unit == "mm" {
-			if angle < 0 || angle > *x.Parameters.Length {
+		if e.Value != nil {
+			angle := *e.Value
+			if e.Unit == "mm" {
+				if x.Parameters.Length == nil || angle < 0 || angle > *x.Parameters.Length {
+					return badExperiment
+				}
+				angle = math.Asin(angle / *x.Parameters.Length) / rad
+			} else if e.Unit != "deg" || angle < 0 || angle > 90 {
 				return badExperiment
 			}
-			angle = math.Asin(angle / *x.Parameters.Length) / rad
-		} else if e.Unit != "deg" || angle < 0 || angle > 90 {
-			return badExperiment
+			s.Angle = &angle
 		}
-		s.Angle = &angle
 		if x.Template == "EXP-02" {
 			settle, observe = *x.Parameters.Settle, *x.Parameters.Observe
 		} else if x.Current == len(x.Steps) {
@@ -276,6 +289,9 @@ func (x *experiment) confirm(s *experimentStep, e experimentAction, t int64) err
 			return badExperiment
 		}
 	case "EXP-05B":
+		if e.Value == nil {
+			break
+		}
 		if e.Unit != "mL" || *e.Value < 0 || *e.Value > 1e6 {
 			return badExperiment
 		}
@@ -291,6 +307,7 @@ func (x *experiment) confirm(s *experimentStep, e experimentAction, t int64) err
 	if (x.Template == "EXP-05A" || x.Template == "EXP-05B") && x.Parameters.Observe != nil && x.Parameters.Settle != nil {
 		settle, observe = *x.Parameters.Settle, *x.Parameters.Observe
 	}
+	s.Provenance = e.Provenance
 	s.Confirmed, s.Value, s.Unit, s.AppliedTarget = t, e.Value, e.Unit, e.AppliedTarget
 	s.ObserveFrom = t + int64(settle)*1000
 	if observe > 0 {
@@ -303,7 +320,8 @@ func (x *experiment) apply(e *experimentAction, t int64) error {
 	if x.Status != "running" || t < x.Last {
 		return wrongStep
 	}
-	if !experimentText(e.Label, 100) || !experimentText(e.Notes, 1000) || !experimentText(e.Unit, 24) ||
+	if !validSource(e.Provenance, e.Value) || e.Provenance != "" && (e.AppliedTarget || e.Type != "confirm" && e.Type != "marker") ||
+		!experimentText(e.Label, 100) || !experimentText(e.Notes, 1000) || !experimentText(e.Unit, 24) ||
 		e.Node != "" && !slices.Contains(x.Nodes, e.Node) || (e.Value == nil) != (e.Unit == "") ||
 		e.Value != nil && (!finiteScore(*e.Value) || math.Abs(*e.Value) > 1e9 || strings.TrimSpace(e.Unit) == "") {
 		return badExperiment

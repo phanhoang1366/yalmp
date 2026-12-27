@@ -6,14 +6,23 @@ import (
 	"slopewatch/internal/calibration"
 )
 
+type soilReferences struct {
+	Dry         int   `json:"dry"`
+	Wet         int   `json:"wet"`
+	Provisional bool  `json:"provisional"`
+	First       int64 `json:"first"`
+}
+
 // Retain exact pairs at the endpoints and both signals' extrema. Independent
 // minima may be minutes apart, so they cannot be used to compute a difference.
 type soilPair struct {
-	At       int64 `json:"at"`
-	Raw      *int  `json:"raw"`
-	Filtered *int  `json:"filtered"`
-	Break    bool  `json:"break,omitempty"`
-	segment  int
+	At            int64  `json:"at"`
+	Raw           *int   `json:"raw"`
+	Filtered      *int   `json:"filtered"`
+	RawRange      string `json:"raw_range,omitempty"`
+	FilteredRange string `json:"filtered_range,omitempty"`
+	Break         bool   `json:"break,omitempty"`
+	segment       int
 }
 type soilExtrema struct {
 	first, last, rawMin, rawMax, filteredMin, filteredMax *soilPair
@@ -82,12 +91,22 @@ func (a *app) soilHistory(ctx context.Context, node, field string, from, to, wid
 			}
 			out = append(out, bucket{At: start, Version: version})
 			b = &out[len(out)-1]
+			if profile != nil {
+				b.Soil = &soilReferences{*profile.Dry, *profile.Wet, *profile.Provisional, at}
+			}
 		}
 		b.End = at
 		b.Break = b.Break || segment != f.segment
 		segment = f.segment
 		if pairs {
-			extrema.add(&soilPair{At: at, Raw: p.raw, Filtered: s.Filtered, segment: segment})
+			pair := &soilPair{At: at, Raw: p.raw, Filtered: s.Filtered, segment: segment}
+			if p.raw != nil {
+				pair.RawRange = profile.SoilRange(float64(*p.raw)).Status
+			}
+			if s.Filtered != nil {
+				pair.FilteredRange = profile.SoilRange(float64(*s.Filtered)).Status
+			}
+			extrema.add(pair)
 		}
 		input := s.Filtered
 		if field == "soil_raw" {
@@ -98,6 +117,8 @@ func (a *app) soilHistory(ctx context.Context, node, field string, from, to, wid
 			return
 		}
 		value := float64(*input)
+		diagnostic := profile.SoilRange(value)
+		b.Outside = b.Outside || diagnostic.Clamped
 		if field == "soil_relative_percent" {
 			v := d.observe(at, input)
 			b.Outside = b.Outside || v.Outside
@@ -106,10 +127,12 @@ func (a *app) soilHistory(ctx context.Context, node, field string, from, to, wid
 		if b.Low == nil || value < *b.Low {
 			b.Low = &value
 			b.LowAt = &at
+			b.LowRange = diagnostic.Status
 		}
 		if b.High == nil || value > *b.High {
 			b.High = &value
 			b.HighAt = &at
+			b.HighRange = diagnostic.Status
 		}
 	})
 	if b != nil {
