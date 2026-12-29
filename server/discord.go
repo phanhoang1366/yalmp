@@ -51,7 +51,7 @@ func discordBody(x notification, t int64) []byte {
 		description = name + " (" + x.Site + ")\n" + description
 	}
 	description = shortLines(description, 1750) + fmt.Sprintf("\nRecorded <t:%d:F>", x.At/1000)
-	footer := fmt.Sprintf("Experimental monitoring · N%d", x.ID)
+	footer := fmt.Sprintf("Experimental monitoring · #%d", x.ID)
 	if x.Transition > 0 {
 		footer += fmt.Sprintf(" · Decision #%d", x.Transition)
 	}

@@ -479,7 +479,7 @@ try {
       );
       await page.locator("#decision .entry").press("Enter");
       const detail = await text("#transitions");
-      assert.match(detail, /Accepted by Discord/);
+      assert.match(detail, /Notification #11 · Accepted by Discord/);
       assert.match(detail, /old-warning v2/);
       assert.match(detail, /old-scoring v3/);
       assert.match(detail, /threshold 1.7°/);

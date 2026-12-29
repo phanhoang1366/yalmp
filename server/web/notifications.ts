@@ -67,7 +67,7 @@ function render(r: Report) {
   const rows = r.recent.map((x) => [
     stamp(x.created),
     esc(x.site || "System"),
-    `<details data-key="delivery-${x.id}"><summary>${esc(x.title)}</summary><small>N${x.id}${x.transition_id ? " · Decision #" + x.transition_id : ""}</small>${esc(x.preview).replaceAll("\n", "<br>")}${x.message_id ? "<small>Discord message " + esc(x.message_id) + "</small>" : ""}</details>`,
+    `<details data-key="delivery-${x.id}"><summary>${esc(x.title)}</summary><small>#${x.id}${x.transition_id ? " · Decision #" + x.transition_id : ""}</small>${esc(x.preview).replaceAll("\n", "<br>")}${x.message_id ? "<small>Discord message " + esc(x.message_id) + "</small>" : ""}</details>`,
     esc(deliveryStatus(x.status)) +
       (x.error ? "<small>" + esc(x.error) + "</small>" : "") +
       (x.delivered
@@ -108,7 +108,7 @@ function render(r: Report) {
     const entry = r.recent.find((e) => e.id === lastTest);
     if (entry)
       output.textContent =
-        "Test N" +
+        "Test #" +
         entry.id +
         " · " +
         deliveryStatus(entry.status) +
@@ -161,7 +161,7 @@ test.onclick = async () => {
     const record = await response.json();
     lastTest = record.id;
     output.textContent =
-      "Test N" + lastTest + " · " + deliveryStatus(record.status);
+      "Test #" + lastTest + " · " + deliveryStatus(record.status);
   } catch {
     output.textContent =
       "Test unconfirmed. Check recent notifications before trying again.";

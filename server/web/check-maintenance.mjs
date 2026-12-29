@@ -96,7 +96,7 @@ try {
           await page.locator("#testNotification").click();
           await page
             .locator("#notificationResult")
-            .getByText(/Local preview/)
+            .getByText(/Test #\d+ · Local preview/)
             .waitFor();
           assert(await page.locator("#testNotification").isDisabled());
         }
@@ -106,6 +106,13 @@ try {
           .getByText("Test notification", { exact: true })
           .first()
           .waitFor();
+        assert.match(
+          await page
+            .locator('#notifications [data-key^="delivery-"] small')
+            .first()
+            .textContent(),
+          /^#\d+/,
+        );
         await check("local-notifications");
       }
       await checkExperiments(page, origin, check);

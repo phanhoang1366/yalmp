@@ -859,7 +859,7 @@ export function transition(
   ];
   return `<details data-key="event-${e.id}"><summary><span>${esc(clock.stamp(e.at))}</span><b>${esc(stateName(d.previous_state))} → ${level(d.state)}</b><span>${esc(explain(c.rule))}</span><span>${score(r)}</span><span>${esc(sources.join(", "))}</span></summary>
  <p>Decision #${e.id} · ${esc(modeLabel(d.mode))} · ${esc(d.quality)} evidence · assessment ${esc(d.assessment_quality)}</p>
- ${e.notification ? `<p>Notification N${e.notification.id} · ${esc(deliveryStatus(e.notification.status))}${e.notification.delivered ? " · " + esc(clock.stamp(e.notification.delivered)) : ""} · Attempts ${e.notification.attempts}${e.notification.error ? " · " + esc(e.notification.error) : ""}</p>` : "<small>No notification record for this decision.</small>"}
+ ${e.notification ? `<p>Notification #${e.notification.id} · ${esc(deliveryStatus(e.notification.status))}${e.notification.delivered ? " · " + esc(clock.stamp(e.notification.delivered)) : ""} · Attempts ${e.notification.attempts}${e.notification.error ? " · " + esc(e.notification.error) : ""}</p>` : "<small>No notification record for this decision.</small>"}
  <p>${esc(candidateFacts(c, profile, d.previous_state, d.movement, r))} · ${progress(c)} eligible</p>
  <p>Candidate began ${esc(clock.stamp(c.started_at))}</p>
  <ul>${Object.entries(c.evidence)
