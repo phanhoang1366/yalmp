@@ -62,6 +62,9 @@ export class Geography {
   private provider?: Provider;
   private offline = false;
   private places: Place[] = [];
+  private restricted = false;
+  private hasNodes = false;
+  private empty = document.createElement("p");
   private map?: StationMap;
   private pending = false;
   private host = document.createElement("div");
@@ -79,6 +82,8 @@ export class Geography {
       this.show();
     };
     this.button.title = privacy;
+    this.empty.setAttribute("role", "status");
+    el("mapInventory").append(this.empty);
   }
   range(seconds: number) {
     this.seconds = seconds;
@@ -90,6 +95,7 @@ export class Geography {
     provider: Provider,
     now: number,
     offline: boolean,
+    restricted = false,
   ) {
     if (this.view !== view) {
       this.dispose();
@@ -100,8 +106,10 @@ export class Geography {
     this.provider = provider;
     this.offline = offline;
     if (view !== "overview") return;
+    this.restricted = restricted;
+    this.hasNodes = nodes.length > 0;
     this.places = nodes.flatMap((n) => locate(n, offline) ?? []);
-    this.button.hidden = !provider?.tiles || !this.places.length;
+    this.button.hidden = !provider?.tiles || (!this.hasNodes && !restricted);
     if (this.button.hidden) this.inventory = false;
     this.show();
   }
@@ -151,7 +159,8 @@ export class Geography {
   }
   private async show() {
     const single = this.view === "node";
-    const enabled = !!this.provider?.tiles && this.places.length > 0;
+    const enabled =
+      !!this.provider?.tiles && (!single || this.places.length > 0);
     const visible =
       enabled &&
       (single ? this.open : this.view === "overview" && this.inventory);
@@ -163,11 +172,18 @@ export class Geography {
       el("nodes").hidden = visible;
       el("mapInventory").hidden = !visible;
       this.button.textContent = visible ? "Table" : "Map";
+      this.empty.hidden = !!this.places.length || !this.hasNodes;
+      this.empty.textContent = this.restricted
+        ? "No matching nodes have usable positions."
+        : "No nodes have usable positions.";
     }
     if (!visible) {
       this.dispose();
       return;
     }
+    // Keep the operator's zoom and center through a temporarily empty filter.
+    this.host.hidden = !this.places.length;
+    if (this.host.hidden && !this.map) return;
     if (!this.map) {
       if (this.pending) return;
       this.pending = true;
@@ -176,7 +192,7 @@ export class Geography {
       this.host.textContent = "Loading map…";
       try {
         const { StationMap } = await import("./stationMap");
-        if (this.host.parentElement !== parent) {
+        if (this.host.parentElement !== parent || !this.places.length) {
           this.pending = false;
           void this.show();
           return;

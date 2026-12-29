@@ -163,6 +163,7 @@ export class StationMap {
         m.circle = undefined;
       }
     }
+    if (!points.length) return;
     const portable = this.single && points[0].mode === "portable";
     this.follow.parentElement!.hidden = this.track.parentElement!.hidden =
       !portable;

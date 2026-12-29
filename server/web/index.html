@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>SlopeWatch</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/inventory.css" />
     <link rel="stylesheet" href="/warnings.css" />
     <link rel="stylesheet" href="/experiments.css" />
   </head>
@@ -26,12 +27,69 @@
     <main class="wrap">
       <p id="warning" role="alert" hidden></p>
       <section id="overview">
-        <div class="line">
+        <div class="line" id="inventoryBar">
           <h1>Nodes</h1>
+          <button
+            type="button"
+            id="filterToggle"
+            aria-controls="nodeFilters"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            hidden
+          >
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20">
+              <path
+                d="M2 3h16l-6 7v6l-4 2v-8Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-linejoin="round"
+                stroke-width="1.6"
+              />
+            </svg>
+            <span>Filter</span>
+          </button>
           <button type="button" id="inventorySwitch" hidden>Map</button>
         </div>
+        <dialog id="nodeFilters" aria-label="Filter nodes">
+          <div class="filterTop">
+            <h2 tabindex="-1">Filter nodes</h2>
+            <input
+              type="search"
+              id="nodeSearch"
+              placeholder="Search nodes or sites"
+              aria-label="Search nodes or sites"
+              autocomplete="off"
+            />
+          </div>
+          <div class="filterOptions">
+            <fieldset id="filterSites"><legend>Sites</legend></fieldset>
+            <fieldset id="filterStatus"><legend>Status</legend></fieldset>
+          </div>
+          <div class="filterActions">
+            <button type="button" data-reset>Reset filters</button>
+            <button type="button" id="filterDone">Done</button>
+          </div>
+        </dialog>
+        <small id="inventoryNotice" hidden></small>
+        <div id="filterSummary" hidden>
+          <span role="status"></span>
+          <button type="button" data-reset>Reset filters</button>
+        </div>
         <div id="mapInventory" hidden></div>
-        <div id="nodes">Loading readings…</div>
+        <div id="nodes">
+          <div id="nodeEmpty">Loading readings…</div>
+          <table hidden aria-label="Nodes by site">
+            <thead>
+              <tr>
+                <th scope="col">Node</th>
+                <th scope="col">Last received</th>
+                <th scope="col">Motion</th>
+                <th scope="col">Environment</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+          </table>
+        </div>
         <div id="sites"></div>
         <div id="overviewChart"></div>
         <h2>Recent motion events</h2>

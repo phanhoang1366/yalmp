@@ -1,5 +1,6 @@
 import {
   get,
+  fixed,
   escapeText,
   table,
   paint,
@@ -15,6 +16,7 @@ import { renderSites, type Sites } from "./assessment";
 import { maintenanceLabel, management, type Maintenance } from "./maintenance";
 let sites: Sites | undefined;
 import { local, siteClock } from "./time";
+import { NodeInventory, displayName, connectivity } from "./inventory";
 import { Geography, type Provider } from "./geography";
 import { diagnostics, duration } from "./diagnostics";
 export type Reading = {
@@ -72,7 +74,12 @@ export type Station = {
   source: string;
   last_seen: number | null;
   last_valid: Record<string, number>;
-  meta?: { capabilities?: Record<string, boolean>; deployment_mode?: string };
+  meta?: {
+    display_name?: string;
+    name?: string;
+    capabilities?: Record<string, boolean>;
+    deployment_mode?: string;
+  };
   latest: Record<string, Reading>;
 };
 type Stats = Record<string, number> & {
@@ -124,6 +131,17 @@ const station = select("station");
 const overviewChart = new HistoryChart(el("overviewChart"), true);
 const detailChart = new HistoryChart(el("history"), false);
 const geography = new Geography();
+const inventory = new NodeInventory(nodeCells, (matches, active) => {
+  if (stats)
+    geography.update(
+      "overview",
+      matches,
+      stats.maps,
+      stats.now,
+      failed || !stats.mqtt,
+      active && nodes.length > 0,
+    );
+});
 const warnings = new WarningDashboard();
 detailChart.onRange = () => geography.range(detailChart.seconds);
 const warn = (s: string) => '<span class="warn">' + escapeText(s) + "</span>";
@@ -131,12 +149,16 @@ const when = (at: number | null) => (at ? local(at) : "Never");
 const systemClock = siteClock();
 let receivedAt = performance.now();
 const absolute = new Set<number>();
-function age(at: number | null) {
+function sinceTime(at: number, compact: boolean) {
+  const elapsed = stats!.now + performance.now() - receivedAt - at;
+  if (elapsed < 0) return "Clock ahead";
+  const since = duration(elapsed / 1000);
+  return (compact ? since.replace(/ (min|[dhms])/g, "$1") : since) + " ago";
+}
+function age(at: number | null, compact = false) {
   if (!at || !stats) return "Never";
-  const elapsed = stats.now + performance.now() - receivedAt - at;
   const stamp = local(at);
-  const relative =
-    elapsed < 0 ? "Clock ahead" : duration(elapsed / 1000) + " ago";
+  const relative = sinceTime(at, compact);
   return `<button type="button" class="age" data-time="${at}" title="${stamp}" aria-label="${relative}, ${stamp}">${absolute.has(at) ? stamp : relative}</button>`;
 }
 document.addEventListener("click", (e) => {
@@ -150,9 +172,7 @@ document.addEventListener("click", (e) => {
   }
   target.textContent = absolute.has(at)
     ? when(at)
-    : duration(
-        Math.max(0, stats!.now + performance.now() - receivedAt - at) / 1000,
-      ) + " ago";
+    : sinceTime(at, !!target.closest("#nodes"));
 });
 const label = (s: string) =>
   s.charAt(0).toUpperCase() + s.slice(1).replaceAll("_", " ");
@@ -288,59 +308,166 @@ function state(n: Station, kind: string, key?: string) {
     age(field ? field.at - (field.age_ms ?? 0) : r.at)
   );
 }
-function summary(n: Station, kind: string) {
-  const all = available(n);
-  const keys = all
-    .filter(
-      (k) =>
-        !(
-          (k === "rain_raw" && all.includes("rain_state")) ||
-          (k === "soil_raw" && all.includes("soil_filtered")) ||
-          (k === "soil_filtered" && all.includes("soil_relative_percent"))
-        ),
-    )
-    .filter(
-      (k) => fields[k][0] === kind && (kind !== "MOT" || k.endsWith("_g")),
-    );
+// Use the same field eligibility and source clocks as Node details.
+function summary(n: Station, kind: "ENV" | "MOT", all: string[]) {
+  const keys = all.filter((k) => fields[k][0] === kind && rawKey(k) === k);
   if (!keys.length) {
-    const caps = n.meta?.capabilities;
-    return Object.values(fields)
+    const unsupported = Object.values(fields)
       .filter((f) => f[0] === kind)
-      .every((f) => caps?.[f[1]] === false)
-      ? "Unsupported"
-      : "Unknown";
+      .every((f) => n.meta?.capabilities?.[f[1]] === false);
+    return `<span class="emptySignal"><span>${kind === "MOT" ? "Motion" : "Environment"}</span>${unsupported ? "Unsupported" : "Unknown"}</span>`;
   }
   const r = n.latest[kind];
-  const lines = keys.map(
-    (k) =>
-      fields[k][2] +
-      " " +
-      value(n, k) +
-      (rawKey(k) === "soil_raw" && r?.soil?.quality === "noisy"
-        ? " " + warn("Noisy")
-        : "") +
-      (rawKey(k) === "soil_raw" &&
-      r?.soil?.quality === "insufficient" &&
-      r.soil.filtered != null
-        ? " " + warn("Sparse")
-        : "") +
-      (r?.field_stale?.[rawKey(k)] &&
-      !r.stale &&
-      typeof readingValue(r, k) === "number"
-        ? " " + warn("Stale")
-        : ""),
-  );
-  if (!r) return lines.join("<br>");
-  const current = keys.some(
-    (k) =>
-      typeof readingValue(r, k) === "number" && !r.field_stale?.[rawKey(k)],
-  );
+  const freshness = (at: number, stale: boolean) =>
+    `<small class="readingAge">${failed ? warn("Update failed") : stale ? warn("Stale") : "Current"} · ${age(at, true)}</small>`;
+  const measure = (name: string, text: string, always = false) =>
+    `<span class="reading"><span class="${always ? "" : "mobileLabel"}">${name}</span> <span>${text}</span></span>`;
+  if (kind === "MOT") {
+    const peak = readingValue(r, "peak_g"),
+      rms = readingValue(r, "rms_g");
+    const text = !r
+      ? "No reading"
+      : r.data.valid === false ||
+          typeof peak !== "number" ||
+          typeof rms !== "number"
+        ? warn("Invalid")
+        : fixed(peak, 3) + " / " + fixed(rms, 3) + " g";
+    return (
+      measure("Peak / RMS", text, true) + (r ? freshness(r.at, r.stale) : "")
+    );
+  }
+  // Fields may be carried from different ENV packets or have different acquisition ages.
+  const groups = new Map<
+    string,
+    { at: number; stale: boolean; lines: string[][] }
+  >();
+  const provisional: string[] = [],
+    limits: string[] = [];
+  const names: Record<string, string> = {
+    temperature_c: "Temperature",
+    humidity_percent: "Humidity",
+    soil_raw: "Soil",
+    rain_raw: "Rain",
+    pressure_hpa: "Pressure",
+    light_lux: "Light",
+  };
+  for (const k of keys) {
+    const field = r?.fields?.[k],
+      raw = readingValue(r, k);
+    const at = field
+      ? field.at - (field.age_ms ?? 0)
+      : raw === undefined
+        ? 0
+        : (r?.at ?? 0);
+    const stale = !!(r?.stale || r?.field_stale?.[k]);
+    const key = at + "/" + stale;
+    let group = groups.get(key);
+    if (!group) {
+      group = { at, stale, lines: [[], [], []] };
+      groups.set(key, group);
+    }
+    const soil = k === "soil_raw",
+      rain = k === "rain_raw",
+      name = names[k];
+    const derived = soil
+      ? r?.derived?.soil_relative_percent
+      : rain
+        ? r?.derived?.rain_state
+        : undefined;
+    const signal = r?.soil;
+    let text: string;
+    if (typeof raw !== "number")
+      text =
+        raw !== undefined
+          ? warn("Invalid")
+          : n.last_valid[k]
+            ? warn("Stale") + " · Last valid " + age(n.last_valid[k], true)
+            : "No reading";
+    else if (soil || rain) {
+      if (!derived) text = raw + " ADC";
+      else {
+        if (derived.profile.provisional) provisional.push(name.toLowerCase());
+        if (soil) {
+          text =
+            typeof derived.value === "number"
+              ? fixed(derived.value, 1).replace(/\.0$/, "") + "%"
+              : signal?.quality === "insufficient"
+                ? `Warming up ${signal.samples}/${signal.required}`
+                : signal?.quality === "invalid"
+                  ? warn("Invalid")
+                  : signal?.quality === "stale"
+                    ? warn("Stale")
+                    : "Unknown";
+          if (derived.out_of_range || signal?.range?.clamped)
+            limits.push(
+              "Soil · " +
+                (rangeLabel(signal?.range?.status) ||
+                  "Outside reference range"),
+            );
+          if (
+            signal?.raw_range?.startsWith("beyond_") &&
+            signal.raw_range !== signal.range?.status
+          )
+            limits.push("Raw soil · " + rangeLabel(signal.raw_range));
+        } else {
+          text = failed ? "Unknown" : escapeText(derived.value ?? "Unknown");
+          if (derived.out_of_range) limits.push("Rain outside reference range");
+        }
+      }
+      if (soil && signal?.quality === "noisy") text += " " + warn("Noisy");
+      if (soil && signal?.quality === "insufficient" && signal.filtered != null)
+        text += " " + warn("Sparse");
+    } else {
+      text =
+        k === "humidity_percent"
+          ? fixed(raw, 1) + "% RH"
+          : fixed(raw, 1) + " " + fields[k][3];
+    }
+    group.lines[
+      soil || rain
+        ? 1
+        : k === "temperature_c" || k === "humidity_percent"
+          ? 0
+          : 2
+    ].push(measure(name, text, soil || rain || typeof raw !== "number"));
+  }
   return (
-    lines.join("<br>") +
-    "<small>" +
-    (current || r.stale ? state(n, kind) : age(r.at)) +
-    "</small>"
+    Array.from(
+      groups.values(),
+      (g) =>
+        g.lines
+          .filter((l) => l.length)
+          .map(
+            (l) =>
+              `<div class="signalLine">${l.join('<span class="separator"> · </span>')}</div>`,
+          )
+          .join("") + (g.at ? freshness(g.at, g.stale) : ""),
+    ).join("") +
+    (provisional.length
+      ? `<small>Provisional ${provisional.join(" and ")} calibration</small>`
+      : "") +
+    limits.map((s) => "<small>" + warn(s) + "</small>").join("")
   );
+}
+function nodeCells(n: Station) {
+  const name = displayName(n);
+  const all = available(n);
+  return [
+    `<a href="#node/${encodeURIComponent(n.node)}">${escapeText(n.node)}</a>` +
+      (name ? `<small>${escapeText(name)}</small>` : ""),
+    age(n.last_seen, true),
+    summary(n, "MOT", all),
+    summary(n, "ENV", all),
+    (n.maintenance
+      ? escapeText(maintenanceLabel(n.maintenance)) +
+        "<small>" +
+        reporting(n) +
+        "</small>"
+      : reporting(n)) +
+      "<small>" +
+      faults(n) +
+      "</small>",
+  ];
 }
 function faults(n: Station) {
   const m = n.latest.MOT?.data,
@@ -372,11 +499,10 @@ function faults(n: Station) {
     .join("<br>");
 }
 function reporting(n: Station) {
-  return n.state === "Reporting"
-    ? failed || !stats?.mqtt
-      ? warn("Unverified")
-      : '<span class="ok">Reporting</span>'
-    : warn(n.state);
+  const status = connectivity(n, failed || !stats?.mqtt);
+  return status === "Reporting"
+    ? '<span class="ok">Reporting</span>'
+    : warn(status);
 }
 function eventName(e: MotionEvent) {
   return [
@@ -413,9 +539,14 @@ function render() {
   updateExperiments(view, sites, nodes, failed);
   warnings.update(view, sites, nodes, failed);
   if (!stats) return;
-  geography.update(view, nodes, stats.maps, stats.now, failed || !stats.mqtt);
+  if (view !== "overview") {
+    inventory.leave();
+    geography.update(view, nodes, stats.maps, stats.now, failed || !stats.mqtt);
+  }
   const focused = document.activeElement as HTMLElement;
-  const timeFocus = focused.dataset?.time;
+  const timeFocus = el("nodes").contains(focused)
+    ? undefined
+    : focused.dataset?.time;
   const restoreAge = () => {
     if (timeFocus)
       document
@@ -455,34 +586,7 @@ function render() {
       }) +
       "</dl>";
   } else if (view === "overview") {
-    const focus = Array.from(el("overview").querySelectorAll("a")).indexOf(
-      document.activeElement as HTMLAnchorElement,
-    );
-    el("nodes").innerHTML = table(
-      ["Node", "Last received", "Motion", "Environment", "Status"],
-      nodes.map((n) => [
-        '<a href="#node/' +
-          n.node +
-          '">' +
-          n.node +
-          "</a><small>" +
-          escapeText(n.site) +
-          "</small>",
-        age(n.last_seen),
-        summary(n, "MOT"),
-        summary(n, "ENV"),
-        (n.maintenance
-          ? escapeText(maintenanceLabel(n.maintenance)) +
-            "<small>" +
-            escapeText(n.state) +
-            "</small>"
-          : reporting(n)) +
-          "<small>" +
-          faults(n) +
-          "</small>",
-      ]),
-      "No nodes have reported.",
-    );
+    inventory.update(nodes, sites, failed || !stats.mqtt);
     el("events").innerHTML = table(
       ["Node", "Time", "Event", "Peak"],
       events.map((e) => [
@@ -501,10 +605,6 @@ function render() {
       failed,
     );
     restoreAge();
-    if (focus >= 0)
-      el("overview")
-        .querySelectorAll("a")
-        [focus]?.focus({ preventScroll: true });
   } else if (view === "node") {
     options(
       station,

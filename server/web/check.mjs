@@ -58,8 +58,16 @@ try {
       await page.getByText("Loading readings…").waitFor();
       mode = "normal";
       resume();
-      await page.getByText("Disconnected", { exact: true }).first().waitFor();
-      await page.getByText("Stale", { exact: true }).first().waitFor();
+      await page
+        .locator("#nodes")
+        .getByText("Disconnected", { exact: true })
+        .first()
+        .waitFor();
+      await page
+        .locator("#nodes")
+        .getByText("Stale", { exact: true })
+        .first()
+        .waitFor();
       const phoneRow = await page
         .locator("#nodes tr")
         .filter({ hasText: "iphone6s-01" })

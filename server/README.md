@@ -58,6 +58,28 @@ Vite proxies API requests to 127.0.0.1:8080. To inspect the embedded build use `
 
 `SW_LOAD=1 go test -count=1 -run TestHistoryLoad -v .` creates one million 1 Hz synthetic motion rows in a temporary SQLite database, then queries 15 minutes and seven days during 10 Hz diagnostic writes. Allow at least 1 GiB of free scratch space. The seed uses direct SQL and omits identity records. Its size and speed cannot predict production storage or MQTT throughput. At 250,000 observations/day, 30 days means about 7.5 million readings plus indexes, identities, WAL and backups. Measure actual growth and free space on the target.
 
+## Overview nodes
+
+Overview groups the nodes returned by `/api/v1/nodes` using [configured site membership](assessment.md) from `/api/v1/sites`. Each node can belong to one site. The server rejects duplicate membership. A publisher's site label and coordinates do not assign membership. Groups sort by site name and ID, then rows by node ID. **Unassigned** appears last when needed. A missing site snapshot shows a notice and uses the last known membership if available.
+
+Open a site name for its assessment or a node ID for full measurements. The arrow folds the group. Site totals count all configured members, even if a member hasn't reported or is filtered out. The reporting fraction uses the server's eligible count, which excludes maintenance and other ineligible nodes. When fewer members appear in the inventory, the header also gives the unfiltered listed count. **Unassigned** has no assessment and counts reporting nodes outside maintenance.
+
+**Filter** searches node and site IDs and names as plain text. Matching ignores case and surrounding spaces. Choose any number of sites and statuses. A row must match the search and both selections. Clearing a whole category gives no results. Maintenance takes precedence for filtering, with expiry and connection state still shown in the row. Other rows use their displayed connection state, including Stale, Unverified and Unknown. The button counts restricted categories, including search.
+
+Filtering temporarily opens matching groups. Fold them again while reviewing results. **Reset filters** restores the saved layout. The browser stores folds by site ID in local storage and filters in session storage for the tab. This keeps existing dashboard links unchanged. If storage is disabled, preferences last until reload. Selecting every site automatically includes future sites. Obsolete selections are discarded on refresh.
+
+The map shows matching nodes with measured or configured positions. A folded group keeps its markers. **Fit nodes** recenters the map. Site conditions, warning evaluation, motion history, comparisons and recent events always use their own data. Measurement ages use the individual observation times when available. Tap an age to inspect its timestamp. Raw ADC counts appear when calibration is unavailable. Provisional profiles and reference range warnings appear inline.
+
+### Verify the listing
+
+After building the web assets, run `node web/check-inventory.mjs` with Chrome installed. It serves the embedded assets through Playwright and intercepts all requests using synthetic readings, site snapshots, warnings and tiles. No running server is required. It saves `sw-overview-*.png` in the system temporary directory at 1440×900, 1024×768, 768×1024, 390×844, 375×667 and 320×568 in both themes.
+
+For a manual check on a test deployment, use the following steps.
+
+1. Fold a site, reload, then search for one of its nodes. Verify the full site counts, change the status selection and leave the dialog open through a refresh. Check the caret and scroll position. Reset and verify the original fold.
+2. Open Map, pan, filter down to a node without a position, then clear the filter. Check the center, zoom and markers. Confirm the same site warnings, history selection and events remain visible even when no rows match.
+3. At desktop width, tab through the controls and press Escape to return to Filter. On a phone, open the sheet with the keyboard closed. Tap search, rotate the device and scroll through a long site list with the keyboard up. Verify that Reset and Done stay reachable and the page behind the sheet stays put. Check calibration and invalid readings in both themes.
+
 ## Environmental calibration
 
 [Soil conditioning and measurement quality](soil.md) covers the five-observation median, current assessment eligibility, paired history, CSV, provisional noise thresholds and the physical check for esp32-01 and duo-s-01. Filtering runs with or without a calibration profile. Only an eligible filtered reading can contribute to a calibrated soil feature.
