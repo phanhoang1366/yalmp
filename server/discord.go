@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -28,50 +27,6 @@ func newDiscord(raw string) *discord {
 	}
 	return &discord{raw + "?wait=true", &http.Client{Transport: transport, Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-}
-
-func discordBody(x notification, t int64) []byte {
-	title := "SlopeWatch · Experimental · " + x.title()
-	if t-x.At >= 30000 {
-		title = "Delayed · " + title
-	}
-	color := 0x617381
-	switch x.Category {
-	case "escalation":
-		color = map[string]int{"WATCH": 0xd99b22, "WARNING": 0xe36919, "CRITICAL": 0xd23139}[x.State]
-	case "recovery":
-		color = 0x26855c
-	case "retained", "loss":
-		color = 0xc49230
-	}
-	description := x.summary()
-	if x.Site != "" {
-		// The operator-controlled display name is plain text, never Markdown.
-		name := strings.NewReplacer("@", "＠", "<", "‹", ">", "›", "*", "∗", "_", "＿", "[", "［", "]", "］", "`", "’", "|", "¦", "\\", "／").Replace(shortText(x.Name, 96))
-		description = name + " (" + x.Site + ")\n" + description
-	}
-	description = shortLines(description, 1750) + fmt.Sprintf("\nRecorded <t:%d:F>", x.At/1000)
-	footer := fmt.Sprintf("Experimental monitoring · #%d", x.ID)
-	if x.Transition > 0 {
-		footer += fmt.Sprintf(" · Decision #%d", x.Transition)
-	}
-	if x.Profiles != "" {
-		footer += " · " + shortText(x.Profiles, 150)
-	}
-	embed := object{"title": shortText(title, 120), "color": color, "description": description,
-		"timestamp": time.UnixMilli(x.At).UTC().Format(time.RFC3339Nano), "footer": object{"text": footer}}
-	if x.Link != "" {
-		embed["url"] = x.Link
-	}
-	body, _ := json.Marshal(object{"embeds": []object{embed}, "allowed_mentions": object{"parse": []string{}}})
-	return body
-}
-func shortLines(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
 }
 
 func retryDelay(value string) int64 {

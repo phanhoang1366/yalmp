@@ -5,14 +5,41 @@
     },
     "embeds": [
       {
-        "color": 14903577,
-        "description": "Experimental slope A (lab-01)\nRelative inclination stayed above the configured threshold.\nWATCH → WARNING\nLaboratory run · EXP-02\nInclination 3.42° · station-01\nTrend 0.67°/min · station-01\nObserved contribution 31.3 points\nEvidence · degraded · 70.0% weight\nEvidence · 2026-12-19T12:34:59.8Z\nRecorded \u003ct:1797683700:F\u003e",
-        "footer": {
-          "text": "Experimental monitoring · #8 · Decision #48 · laboratory-warning-v1 v1 · laboratory-v1 v1"
-        },
+        "title": "🟠 WARNING — Experimental slope",
+        "url": "https://monitor.example.test/#site/lab-01",
+        "color": 15105570,
+        "description": "**NORMAL → WARNING** · Escalation\n\nRelative inclination stayed at or above the warning threshold.",
+        "fields": [
+          {
+            "name": "Inclination",
+            "value": "**3.80°**",
+            "inline": true
+          },
+          {
+            "name": "Inclination threshold",
+            "value": "**3.00°**",
+            "inline": true
+          },
+          {
+            "name": "Minimum hold",
+            "value": "**10 s**",
+            "inline": true
+          },
+          {
+            "name": "Assessment",
+            "value": "**Observed contribution** 29.8 points\n⚠ Insufficient evidence · 75% coverage by weight",
+            "inline": false
+          },
+          {
+            "name": "Source",
+            "value": "`duo-s-01`",
+            "inline": false
+          }
+        ],
         "timestamp": "2026-12-19T12:35:00Z",
-        "title": "SlopeWatch · Experimental · WARNING escalation",
-        "url": "https://monitor.example.test/#site/lab-01"
+        "footer": {
+          "text": "Experimental monitoring · lab-01 · #4"
+        }
       }
     ]
   },
@@ -22,14 +49,41 @@
     },
     "embeds": [
       {
-        "color": 2524508,
-        "description": "Experimental slope A (lab-01)\nRecovery in progress. The evaluator confirmed a lower warning level.\nCRITICAL → WARNING\nInclination 3.42° · station-01\nTrend 0.67°/min · station-01\nSAI 44.2 / 100\nEvidence · good · 100.0% weight\nEvidence · 2026-12-19T12:34:59.8Z\nRecorded \u003ct:1797683700:F\u003e",
+        "title": "🔴 CRITICAL — Experimental slope",
+        "url": "https://monitor.example.test/#site/lab-01",
+        "color": 15158332,
+        "description": "**WARNING → CRITICAL** · Escalation\n\nRelative inclination stayed at or above the critical threshold.",
+        "fields": [
+          {
+            "name": "Inclination",
+            "value": "**8.48°**",
+            "inline": true
+          },
+          {
+            "name": "Inclination threshold",
+            "value": "**5.00°**",
+            "inline": true
+          },
+          {
+            "name": "Minimum hold",
+            "value": "**10 s**",
+            "inline": true
+          },
+          {
+            "name": "Assessment",
+            "value": "**Observed contribution** 35.0 points\n⚠ Insufficient evidence · 75% coverage by weight",
+            "inline": false
+          },
+          {
+            "name": "Source",
+            "value": "`duo-s-01`",
+            "inline": false
+          }
+        ],
+        "timestamp": "2026-12-19T12:45:00Z",
         "footer": {
-          "text": "Experimental monitoring · #12 · Decision #55 · laboratory-warning-v1 v1 · laboratory-v1 v1"
-        },
-        "timestamp": "2026-12-19T12:35:00Z",
-        "title": "Delayed · SlopeWatch · Experimental · Recovery to WARNING",
-        "url": "https://monitor.example.test/#site/lab-01"
+          "text": "Experimental monitoring · lab-01 · #5"
+        }
       }
     ]
   },
@@ -39,13 +93,145 @@
     },
     "embeds": [
       {
-        "color": 6386561,
-        "description": "Discord webhook connectivity test. No warning state has changed.\nRecorded \u003ct:1797683700:F\u003e",
+        "title": "🟠 WARNING — Experimental slope",
+        "url": "https://monitor.example.test/#site/lab-01",
+        "color": 15105570,
+        "description": "**Delayed** · **CRITICAL → WARNING** · Recovering\n\nScore and movement checks met the recovery conditions for a lower warning level. The rule required at least 120 s of eligible evidence.",
+        "fields": [
+          {
+            "name": "Inclination",
+            "value": "**0.23°**",
+            "inline": true
+          },
+          {
+            "name": "Inclination trend",
+            "value": "**+0.02°/min**",
+            "inline": true
+          },
+          {
+            "name": "SAI",
+            "value": "0.0 / 100",
+            "inline": true
+          },
+          {
+            "name": "Assessment",
+            "value": "⚠ Degraded evidence · 100% coverage by weight",
+            "inline": false
+          },
+          {
+            "name": "Source",
+            "value": "`duo-s-01`",
+            "inline": false
+          }
+        ],
+        "timestamp": "2026-12-19T12:55:00Z",
         "footer": {
-          "text": "Experimental monitoring · #13"
-        },
-        "timestamp": "2026-12-19T12:35:00Z",
-        "title": "SlopeWatch · Experimental · Test notification"
+          "text": "Experimental monitoring · lab-01 · #6"
+        }
+      }
+    ]
+  },
+  {
+    "allowed_mentions": {
+      "parse": []
+    },
+    "embeds": [
+      {
+        "title": "🟡 WATCH — Experimental slope",
+        "url": "https://monitor.example.test/#site/lab-01",
+        "color": 15844367,
+        "description": "**WARNING → WATCH** · Recovering\n\nScore and movement checks met the recovery conditions for a lower warning level. The rule required at least 180 s of eligible evidence.",
+        "fields": [
+          {
+            "name": "Inclination",
+            "value": "**0.20°**",
+            "inline": true
+          },
+          {
+            "name": "Inclination trend",
+            "value": "**-0.08°/min**",
+            "inline": true
+          },
+          {
+            "name": "SAI",
+            "value": "2.5 / 100",
+            "inline": true
+          },
+          {
+            "name": "Assessment",
+            "value": "Complete evidence · 100% coverage by weight",
+            "inline": false
+          },
+          {
+            "name": "Source",
+            "value": "`duo-s-01`",
+            "inline": false
+          }
+        ],
+        "timestamp": "2026-12-19T13:05:00Z",
+        "footer": {
+          "text": "Experimental monitoring · lab-01 · #7"
+        }
+      }
+    ]
+  },
+  {
+    "allowed_mentions": {
+      "parse": []
+    },
+    "embeds": [
+      {
+        "title": "🟢 NORMAL — Experimental slope",
+        "url": "https://monitor.example.test/#site/lab-01",
+        "color": 3066993,
+        "description": "**WATCH → NORMAL** · Recovered\n\nMeasurements met the recovery conditions for a return to NORMAL. The rule required at least 300 s of eligible evidence.",
+        "fields": [
+          {
+            "name": "Inclination",
+            "value": "**0.18°**",
+            "inline": true
+          },
+          {
+            "name": "Inclination trend",
+            "value": "**0.00°/min**",
+            "inline": true
+          },
+          {
+            "name": "SAI",
+            "value": "2.1 / 100",
+            "inline": true
+          },
+          {
+            "name": "Assessment",
+            "value": "Complete evidence · 100% coverage by weight",
+            "inline": false
+          },
+          {
+            "name": "Source",
+            "value": "`duo-s-01`",
+            "inline": false
+          }
+        ],
+        "timestamp": "2026-12-19T13:15:00Z",
+        "footer": {
+          "text": "Experimental monitoring · lab-01 · #8"
+        }
+      }
+    ]
+  },
+  {
+    "allowed_mentions": {
+      "parse": []
+    },
+    "embeds": [
+      {
+        "title": "🔵 SlopeWatch — Test notification",
+        "color": 3447003,
+        "description": "Discord webhook connectivity test.\nNo warning state has changed.",
+        "timestamp": "2026-12-19T13:35:00Z",
+        "footer": {
+          "text": "Experimental monitoring · Test notification · #9"
+        }
       }
     ]
   }

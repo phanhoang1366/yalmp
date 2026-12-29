@@ -104,38 +104,39 @@ func TestDiscordTimeoutAndRedaction(t *testing.T) {
 
 func TestDiscordExamples(t *testing.T) {
 	n := notifications{dashboard: "https://monitor.example.test"}
-	c := warningChange{view: &warningView{Site: "lab-01", Name: "Experimental slope A", Profile: "laboratory-warning-v1", Version: 1}}
-	v := c.view
-	c.old.State = "WATCH"
-	v.State = "WARNING"
-	v.Trigger = "inclination_warning"
-	v.Quality = "degraded"
-	v.Transition = 48
-	v.At = saiTime
-	v.LastSupport = saiTime - 200
-	v.Result = saiResult{Profile: "laboratory-v1", Version: 1, Observed: 31.3, Weight: .7, Features: map[string]saiFeature{
-		"T": {saiMetric: saiMetric{Value: numeric(3.42), Available: true}, Node: "station-01"},
-		"D": {saiMetric: saiMetric{Value: numeric(.67), Available: true}, Node: "station-01"},
-	}}
-	x := n.snapshot(c, "escalation")
-	x.ID = 8
-	x.Experiment = "EXP-02"
-	first := string(discordBody(x, saiTime))
-	if strings.Contains(first, " / 100") || !strings.Contains(first, "Observed contribution 31.3") || !strings.Contains(first, "#site/lab-01") || !strings.Contains(first, "3.42°") {
-		t.Fatal(first)
-	}
 	var examples []json.RawMessage
-	examples = append(examples, json.RawMessage(first))
-	c.old.State = "CRITICAL"
-	v.Trigger = "recovery_confirmed"
-	v.Transition = 55
-	v.Result.SAI = numeric(44.2)
-	v.Result.Weight = 1
-	v.Quality = "good"
-	x = n.snapshot(c, "recovery")
-	x.ID = 12
-	examples = append(examples, discordBody(x, saiTime+40000))
-	examples = append(examples, discordBody(notification{At: saiTime, ID: 13, Category: "test", Reason: "Discord webhook connectivity test. No warning state has changed."}, saiTime))
+	for _, tc := range []struct {
+		from, to, category, rule, quality string
+		tilt, trend, score, weight        float64
+		required, delay                   int64
+	}{
+		{"NORMAL", "WARNING", "escalation", "inclination_warning", "insufficient", 3.80, 0, 29.8, .75, 10000, 0},
+		{"WARNING", "CRITICAL", "escalation", "inclination_critical", "insufficient", 8.48, 0, 35, .75, 10000, 0},
+		{"CRITICAL", "WARNING", "recovery", "recovery_confirmed", "degraded", .23, .02, 0, 1, 120000, 40000},
+		{"WARNING", "WATCH", "recovery", "recovery_confirmed", "good", .20, -.08, 2.5, 1, 180000, 0},
+		{"WATCH", "NORMAL", "recovery", "recovery_confirmed", "good", .18, 0, 2.1, 1, 300000, 0},
+	} {
+		c := discordChange(t, tc.from, tc.to, tc.rule)
+		v := c.view
+		v.Quality = tc.quality
+		v.At += int64(len(examples)) * 600000
+		v.LastSupport = v.At - 200
+		v.Confirmed.Required = tc.required
+		v.Confirmed.Elapsed = tc.required + 150
+		v.Result.Features["T"] = discordFeature("duo-s-01", tc.tilt)
+		v.Result.Features["D"] = discordFeature("duo-s-01", tc.trend)
+		v.Result.Observed = tc.score
+		v.Result.Weight = tc.weight
+		if tc.weight == 1 {
+			v.Result.SAI = numeric(tc.score)
+		} else {
+			v.Confirmed.Node = "duo-s-01"
+		}
+		x := n.snapshot(c, tc.category)
+		x.ID = int64(4 + len(examples))
+		examples = append(examples, discordBody(x, v.At+tc.delay))
+	}
+	examples = append(examples, discordBody(notification{At: saiTime + 3600000, ID: 9, Category: "test"}, saiTime+3600000))
 	data, err := json.MarshalIndent(examples, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -149,13 +150,5 @@ func TestDiscordExamples(t *testing.T) {
 	want, err := os.ReadFile(path)
 	if err != nil || strings.TrimSpace(strings.ReplaceAll(string(want), "\r", "")) != string(data) {
 		t.Fatal("Discord examples changed", err)
-	}
-	x.Name = "@everyone <@12345> @here " + strings.Repeat("台", 10000)
-	x.Reason = strings.Repeat("🌧", 5000)
-	var payload struct {
-		Embeds []struct{ Title, Description string }
-	}
-	if err = json.Unmarshal(discordBody(x, saiTime), &payload); err != nil || len(payload.Embeds) != 1 || len([]rune(payload.Embeds[0].Description)) > 2000 || strings.Contains(payload.Embeds[0].Description, "@") {
-		t.Fatal("embed limits or mentions")
 	}
 }

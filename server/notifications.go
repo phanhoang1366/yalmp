@@ -48,6 +48,11 @@ func (n notifications) signal() {
 
 var discordEndpoint = regexp.MustCompile(`^https://discord\.com/api/(?:v10/)?webhooks/([1-9][0-9]{15,19})/([A-Za-z0-9_-]{32,200})$`)
 
+func validDashboardOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	return err == nil && len(origin) <= 512 && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && origin == "https://"+u.Host
+}
+
 func readNotifications(warningMode string) (notifications, error) {
 	n := notifications{mode: env("NOTIFICATION_MODE", "disabled"), dashboard: strings.TrimSuffix(env("DASHBOARD_URL", ""), "/"), wake: make(chan struct{}, 1)}
 	if !slices.Contains([]string{"disabled", "dry-run", "enabled"}, n.mode) {
@@ -85,11 +90,8 @@ func readNotifications(warningMode string) (notifications, error) {
 	if err != nil {
 		return n, err
 	}
-	if n.dashboard != "" {
-		u, e := url.Parse(n.dashboard)
-		if e != nil || len(n.dashboard) > 512 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || n.dashboard != "https://"+u.Host {
-			return n, errors.New("SW_DASHBOARD_URL must be a public HTTPS origin")
-		}
+	if n.dashboard != "" && !validDashboardOrigin(n.dashboard) {
+		return n, errors.New("SW_DASHBOARD_URL must be a public HTTPS origin")
 	}
 	raw := env("DISCORD_WEBHOOK_URL", "")
 	n.configured = raw != ""
@@ -102,9 +104,6 @@ func readNotifications(warningMode string) (notifications, error) {
 		if !n.configured {
 			return n, errors.New("enabled notifications require SW_DISCORD_WEBHOOK_URL")
 		}
-		if n.dashboard == "" {
-			return n, errors.New("enabled notifications require SW_DASHBOARD_URL")
-		}
 		n.destination = fmt.Sprintf("%x", sha256.Sum256([]byte(match[1]+"/"+match[2])))
 		n.provider = newDiscord(raw)
 	case "dry-run":
@@ -116,31 +115,32 @@ func readNotifications(warningMode string) (notifications, error) {
 // Immutable, provider-independent snapshot. No operator notes, location,
 // full assessment documents or live reads during delivery.
 type notification struct {
-	ID           int64    `json:"id,omitempty"`
-	Transition   int64    `json:"transition_id,omitempty"`
-	Site         string   `json:"site,omitempty"`
-	Name         string   `json:"name,omitempty"`
-	Category     string   `json:"category"`
-	Previous     string   `json:"previous,omitempty"`
-	State        string   `json:"state,omitempty"`
-	At           int64    `json:"at"`
-	Evidence     int64    `json:"evidence_at,omitempty"`
-	Rule         string   `json:"rule,omitempty"`
-	Reason       string   `json:"reason"`
-	Quality      string   `json:"quality,omitempty"`
-	SAI          *float64 `json:"sai,omitempty"`
-	Partial      *float64 `json:"observed,omitempty"`
-	Weight       float64  `json:"weight"`
-	Measurements []string `json:"measurements,omitempty"`
-	Profiles     string   `json:"profiles,omitempty"`
-	Experiment   string   `json:"experiment,omitempty"`
-	Link         string   `json:"link,omitempty"`
+	ID           int64          `json:"id,omitempty"`
+	Transition   int64          `json:"transition_id,omitempty"`
+	Site         string         `json:"site,omitempty"`
+	Name         string         `json:"name,omitempty"`
+	Category     string         `json:"category"`
+	Previous     string         `json:"previous,omitempty"`
+	State        string         `json:"state,omitempty"`
+	At           int64          `json:"at"`
+	Evidence     int64          `json:"evidence_at,omitempty"`
+	Rule         string         `json:"rule,omitempty"`
+	Reason       string         `json:"reason"`
+	Quality      string         `json:"quality,omitempty"`
+	SAI          *float64       `json:"sai,omitempty"`
+	Partial      *float64       `json:"observed,omitempty"`
+	Weight       float64        `json:"weight"`
+	Metrics      []noticeMetric `json:"metrics,omitempty"`
+	Measurements []string       `json:"measurements,omitempty"`
+	Profiles     string         `json:"profiles,omitempty"`
+	Experiment   string         `json:"experiment,omitempty"`
+	Link         string         `json:"link,omitempty"`
 }
 
 func (n notifications) snapshot(c warningChange, category string) notification {
 	v := c.view
 	r := v.Result
-	x := notification{Site: v.Site, Name: shortText(v.Name, 96), Category: category, At: v.At, State: v.State, Quality: v.Quality,
+	x := notification{Site: v.Site, Name: shortText(v.Name, 180), Category: category, At: v.At, State: v.State, Quality: v.Quality,
 		Evidence: v.LastSupport, SAI: r.SAI, Weight: r.Weight, Profiles: fmt.Sprintf("%s v%d · %s v%d", v.Profile, v.Version, r.Profile, r.Version)}
 	if n.dashboard != "" {
 		x.Link = n.dashboard + "/#site/" + url.PathEscape(v.Site)
@@ -169,39 +169,7 @@ func (n notifications) snapshot(c warningChange, category string) notification {
 		return x
 	}
 	x.Transition, x.Previous, x.Rule = v.Transition, c.old.State, v.Trigger
-	switch {
-	case x.State == "NORMAL":
-		x.Reason = "The evaluator confirmed a return to NORMAL."
-	case category == "recovery":
-		x.Reason = "Recovery in progress. The evaluator confirmed a lower warning level."
-	case strings.HasPrefix(x.Rule, "inclination_"):
-		x.Reason = "Relative inclination stayed above the configured threshold."
-	case x.Rule == "progressive_critical":
-		x.Reason = "The evaluator confirmed progressive displacement."
-	default:
-		x.Reason = "The configured score and evidence conditions persisted."
-	}
-	// An override may have been confirmed on a different node from the
-	// score winner. Prefer the actual triggering instrument for T and D.
-	for i, key := range []string{"T", "D", "S", "R"} {
-		f := r.Features[key]
-		if i < 2 && v.Confirmed != nil && v.Confirmed.Node != "" {
-			f = saiFeature{}
-			for _, node := range r.Nodes {
-				if node.ID == v.Confirmed.Node {
-					f = node.Features[key]
-					f.Node = node.ID
-					break
-				}
-			}
-		}
-		if !f.Available || f.Value == nil || f.Node == "" {
-			continue
-		}
-		label := []string{"Inclination", "Trend", "Relative soil moisture", "Surface wetness"}[i]
-		unit := []string{"°", "°/min", "%", "%"}[i]
-		x.Measurements = append(x.Measurements, label+" "+fixedText(f.Value, []int{2, 2, 1, 1}[i])+unit+" · "+f.Node)
-	}
+	x.describeDecision(c)
 	return x
 }
 func shortText(s string, limit int) string {
@@ -214,6 +182,9 @@ func shortText(s string, limit int) string {
 }
 
 func (x notification) title() string {
+	if x.Rule == "initial_normal" {
+		return "Initial assessment · NORMAL"
+	}
 	switch x.Category {
 	case "test":
 		return "Test notification"
@@ -239,6 +210,16 @@ func (x notification) summary() string {
 	}
 	if x.Experiment != "" {
 		parts = append(parts, "Laboratory run · "+x.Experiment)
+	}
+	for _, metric := range x.Metrics {
+		line := metric.Label + " " + metric.Value
+		if metric.Note != "" {
+			line += " · " + metric.Note
+		}
+		if metric.Node != "" {
+			line += " · " + metric.Node
+		}
+		parts = append(parts, line)
 	}
 	parts = append(parts, x.Measurements...)
 	if x.SAI != nil {

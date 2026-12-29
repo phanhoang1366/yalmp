@@ -48,6 +48,10 @@ func TestNotificationConfiguration(t *testing.T) {
 	if n.provider == nil || strings.Contains(n.destination, mockToken) {
 		t.Fatal("destination")
 	}
+	t.Setenv("SW_DASHBOARD_URL", "")
+	if n = check("experimental", true); n.provider == nil || n.dashboard != "" {
+		t.Fatal("webhook without a dashboard link")
+	}
 	t.Setenv("SW_NOTIFICATION_MODE", "dry-run")
 	if n = check("shadow", true); n.provider != nil || n.destination != "local" {
 		t.Fatal("dry run")
@@ -612,7 +616,8 @@ func TestNotificationLoopback(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		calls.Add(1)
 		b, _ := io.ReadAll(req.Body)
-		if !strings.Contains(string(b), "Decision #") || !strings.Contains(string(b), "5.50°") || req.URL.Query().Get("wait") != "true" {
+		if strings.Contains(string(b), "Decision #") || !strings.Contains(string(b), "Experimental monitoring · lab-01 · #1") ||
+			!strings.Contains(string(b), "5.50°") || !strings.Contains(string(b), "5.00°") || req.URL.Query().Get("wait") != "true" {
 			t.Error("decision snapshot missing")
 		}
 		io.WriteString(w, `{"id":"10000000000000001"}`)
