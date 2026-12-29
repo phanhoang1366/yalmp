@@ -28,6 +28,7 @@
 #include "adc.h"
 #include "i2c.h"
 #include "sensor_store.h"
+#include "runtime_fault.h"
 #include "ssp.h"
 #include "usart.h"
 #include <stdbool.h>
@@ -51,6 +52,11 @@
 #define MAX_MISSING_INTERRUPTS 3U
 
 #define MOTION_WINDOW    100U
+/* 100 Hz, timed at XYZ read completion. Check across window boundaries too. */
+#define MOTION_MIN_STEP_MS 4U
+#define MOTION_MAX_STEP_MS 16U
+#define MOTION_MIN_SPAN_MS 940U
+#define MOTION_MAX_SPAN_MS 1040U
 #define FILTER_ALPHA     0.03093f
 
 #define IMPACT_THRESHOLD 0.10f
@@ -88,6 +94,13 @@ static float sum_sq;
 static float peak_sq;
 static uint32_t sample_count;
 static uint8_t initialized = 0;
+static uint32_t windowStart, lastSample, windowGap;
+static bool haveSample;
+static uint8_t invalidFlags;
+static volatile struct {
+    uint32_t valid, interruptions, timeouts, readErrors, configureAttempts;
+    uint32_t timingErrors, maxGapMs, lastSpanMs, lastGapMs, discardedSamples;
+} motionStats;
 
 static uint8_t vibration_active;
 static uint32_t vibration_events;
@@ -96,8 +109,21 @@ static uint32_t vib_above_count = 0;
 static uint32_t vib_below_count = 0;
 static uint32_t impact_events = 0;
 
-static volatile TaskHandle_t overflow_task;
-static const signed char * volatile overflow_task_name;
+static volatile struct {
+    RuntimeFault reason;
+    uintptr_t detail;
+    uint32_t allocationFailures;
+    uint8_t missingStatus, missingGps;
+} runtimeFault;
+static volatile bool creatingThreads;
+static volatile bool creatingMutex;
+
+#if SLOPE_STACK_DIAGNOSTICS
+static volatile struct {
+    uint32_t heapFree, heapMinimum;
+    uint32_t status, motion, environment, gps, telemetry;
+} stackMargins;
+#endif
 /* USER CODE END Variables */
 /* Definitions for statusTask */
 osThreadId_t statusTaskHandle;
@@ -148,6 +174,7 @@ static void LogEnvironment(const EnvironmentSnapshot_t *snapshot,
 static HAL_StatusTypeDef Motion_Configure(void);
 static void Motion_LogFault(const char *step, HAL_StatusTypeDef status);
 static void Motion_Process(const ADXL345_Data_t *a);
+static void Motion_Interrupt(uint8_t fault);
 static void Vibration_Detect(float rms);
 static bool SendTelemetryFrame(const char *frame, int length);
 /* USER CODE END FunctionPrototypes */
@@ -165,36 +192,29 @@ void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName);
 void vApplicationMallocFailedHook(void);
 
 /* USER CODE BEGIN 4 */
+void Runtime_Fatal(RuntimeFault reason, uintptr_t detail)
+{
+    __disable_irq();
+    runtimeFault.detail = detail;
+    runtimeFault.reason = reason;
+    for (;;) { __NOP(); }
+}
+
 void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName)
 {
-   /* Run time stack overflow checking is performed if
-   configCHECK_FOR_STACK_OVERFLOW is defined to 1 or 2. This hook function is
-   called if a stack overflow is detected. */
-    taskDISABLE_INTERRUPTS();
-
-    overflow_task = xTask;
-    overflow_task_name = pcTaskName;
-
-    for (;;)
-    {
-        __NOP();
-    }
+    (void)pcTaskName;
+    Runtime_Fatal(FAULT_STACK, (uintptr_t)xTask);
 }
 /* USER CODE END 4 */
 
 /* USER CODE BEGIN 5 */
 void vApplicationMallocFailedHook(void)
 {
-   /* vApplicationMallocFailedHook() will only be called if
-   configUSE_MALLOC_FAILED_HOOK is set to 1 in FreeRTOSConfig.h. It is a hook
-   function that will get called if a call to pvPortMalloc() fails.
-   pvPortMalloc() is called internally by the kernel whenever a task, queue,
-   timer or semaphore is created. It is also called by various parts of the
-   demo application. If heap_1.c or heap_2.c are used, then the size of the
-   heap available to pvPortMalloc() is defined by configTOTAL_HEAP_SIZE in
-   FreeRTOSConfig.h, and the xPortGetFreeHeapSize() API function can be used
-   to query the size of free heap space that remains (although it does not
-   provide information on how the remaining heap might be fragmented). */
+    runtimeFault.allocationFailures++;
+    /* heap_4 calls here before osThreadNew can return NULL. Only defer
+       inside the generated pre-scheduler block checked in RTOS_THREADS. */
+    if (!creatingThreads)
+        Runtime_Fatal(creatingMutex ? FAULT_SENSOR_MUTEX : FAULT_MALLOC, 0);
 }
 /* USER CODE END 5 */
 
@@ -205,15 +225,18 @@ void vApplicationMallocFailedHook(void)
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-
+  if (osKernelGetState() != osKernelReady)
+    Runtime_Fatal(FAULT_KERNEL_INIT, 0);
+  creatingMutex = true;
   /* USER CODE END Init */
   /* Create the mutex(es) */
   /* creation of sensorMutex */
   sensorMutexHandle = osMutexNew(&sensorMutex_attributes);
 
   /* USER CODE BEGIN RTOS_MUTEX */
+  creatingMutex = false;
   if (sensorMutexHandle == NULL)
-    Error_Handler();
+    Runtime_Fatal(FAULT_SENSOR_MUTEX, 0);
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
@@ -225,7 +248,7 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_TIMERS */
 
   /* USER CODE BEGIN RTOS_QUEUES */
-  /* add queues, ... */
+  creatingThreads = true;
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -245,7 +268,15 @@ void MX_FREERTOS_Init(void) {
   telemetryTaskHandle = osThreadNew(StartTask05, NULL, &telemetryTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+  creatingThreads = false;
+  runtimeFault.missingStatus = statusTaskHandle == NULL;
+  runtimeFault.missingGps = gpsTaskHandle == NULL;
+  if (!motionTaskHandle)
+    Runtime_Fatal(FAULT_MOTION_TASK, 0);
+  if (!environmentTaskHandle)
+    Runtime_Fatal(FAULT_ENVIRONMENT_TASK, 0);
+  if (!telemetryTaskHandle)
+    Runtime_Fatal(FAULT_TELEMETRY_TASK, 0);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -266,6 +297,15 @@ void StartDefaultTask(void *argument)
   /* USER CODE BEGIN StartDefaultTask */
     for (;;)
     {
+#if SLOPE_STACK_DIAGNOSTICS
+        stackMargins.heapFree = xPortGetFreeHeapSize();
+        stackMargins.heapMinimum = xPortGetMinimumEverFreeHeapSize();
+        stackMargins.status = osThreadGetStackSpace(statusTaskHandle);
+        stackMargins.motion = osThreadGetStackSpace(motionTaskHandle);
+        stackMargins.environment = osThreadGetStackSpace(environmentTaskHandle);
+        stackMargins.gps = gpsTaskHandle ? osThreadGetStackSpace(gpsTaskHandle) : 0;
+        stackMargins.telemetry = osThreadGetStackSpace(telemetryTaskHandle);
+#endif
         HAL_GPIO_TogglePin(
             STATUS_LED_GPIO_Port,
             STATUS_LED_Pin
@@ -295,13 +335,14 @@ void StartTask02(void *argument)
       HAL_StatusTypeDef status = I2C1_RecoverPeripheral();
       if (status != HAL_OK)
       {
-        SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+        Motion_Interrupt(MOT_FLAG_I2C_FAULT);
         Motion_LogFault("I2C recovery failed", status);
         osDelay(MOTION_RETRY_TICKS);
         continue;
       }
     }
 
+    motionStats.configureAttempts++;
     if (Motion_Configure() != HAL_OK)
     {
       resetI2c = true;
@@ -310,13 +351,7 @@ void StartTask02(void *argument)
     }
 
     resetI2c = false;
-    initialized = 0;
-    sample_count = 0;
-    sum_sq = 0.0f;
-    peak_sq = 0.0f;
-    vibration_active = 0;
-    vib_above_count = 0;
-    vib_below_count = 0;
+    bool announce = true;
     unsigned int readFailures = 0;
     unsigned int missingInterrupts = 0;
 
@@ -326,19 +361,25 @@ void StartTask02(void *argument)
       bool timedOut = flags == osFlagsErrorTimeout;
       if (!timedOut && (flags & osFlagsError))
       {
-        SensorStore_InvalidateMotion(0);
+        Motion_Interrupt(MOT_FLAG_OVERRUN);
         Motion_LogFault("INT1 flag wait failed", HAL_ERROR);
         break;
       }
 
-      if (!timedOut)
+      if (timedOut)
+      {
+        motionStats.timeouts++;
+        Motion_Interrupt(MOT_FLAG_OVERRUN);
+      }
+      else
         missingInterrupts = 0;
 
       /* A timeout read can release a DATA_READY line held high after a bad read. */
       HAL_StatusTypeDef status = ADXL345_ReadXYZ(&acc);
       if (status != HAL_OK)
       {
-        SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+        motionStats.readErrors++;
+        Motion_Interrupt(MOT_FLAG_I2C_FAULT);
         Motion_LogFault("XYZ read failed", status);
         if (++readFailures >= MAX_I2C_FAILURES)
         {
@@ -353,19 +394,19 @@ void StartTask02(void *argument)
       {
         if (++missingInterrupts >= MAX_MISSING_INTERRUPTS)
         {
-          SensorStore_InvalidateMotion(0);
           Motion_LogFault("INT1 missing despite successful reads", HAL_OK);
           break;
         }
         continue;
       }
 
-      if (!initialized)
+      Motion_Process(&acc);
+      if (announce)
       {
+        announce = false;
         static const uint8_t message[] = "[AXI] INT1 sampling active\r\n";
         HAL_UART_Transmit(&huart1, message, sizeof(message) - 1U, 100);
       }
-      Motion_Process(&acc);
     }
 
     osDelay(MOTION_RETRY_TICKS);
@@ -542,7 +583,7 @@ static HAL_StatusTypeDef Motion_Configure(void)
   HAL_StatusTypeDef status = ADXL345_Init();
   if (status != HAL_OK)
   {
-    SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+    Motion_Interrupt(MOT_FLAG_I2C_FAULT);
     Motion_LogFault("sensor init failed", status);
     return status;
   }
@@ -551,7 +592,7 @@ static HAL_StatusTypeDef Motion_Configure(void)
   status = ADXL345_ReadXYZ(&acc);
   if (status != HAL_OK)
   {
-    SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+    Motion_Interrupt(MOT_FLAG_I2C_FAULT);
     Motion_LogFault("first XYZ read failed", status);
     return status;
   }
@@ -559,7 +600,7 @@ static HAL_StatusTypeDef Motion_Configure(void)
   /* Clear the old notification before enabling the next DATA_READY edge. */
   if (osThreadFlagsClear(MOTION_DATA_READY) & osFlagsError)
   {
-    SensorStore_InvalidateMotion(0);
+    Motion_Interrupt(MOT_FLAG_OVERRUN);
     Motion_LogFault("clear INT1 flag failed", HAL_ERROR);
     return HAL_ERROR;
   }
@@ -567,7 +608,7 @@ static HAL_StatusTypeDef Motion_Configure(void)
   status = ADXL345_EnableDataReady();
   if (status != HAL_OK)
   {
-    SensorStore_InvalidateMotion(MOT_FLAG_I2C_FAULT);
+    Motion_Interrupt(MOT_FLAG_I2C_FAULT);
     Motion_LogFault("interrupt setup failed", status);
   }
   return status;
@@ -658,8 +699,55 @@ static void LogEnvironment(const EnvironmentSnapshot_t *snapshot,
   HAL_UART_Transmit(&huart1, (const uint8_t *)buf, strlen(buf), 100);
 }
 
+static void Motion_Interrupt(uint8_t fault)
+{
+    /* Preserve confirmed state and totals. Neither a start nor a release
+       can qualify across missing evidence. Latch one snapshot per outage. */
+    if (initialized || !invalidFlags)
+    {
+        motionStats.interruptions++;
+        motionStats.discardedSamples = sample_count;
+    }
+    initialized = 0;
+    sample_count = 0;
+    sum_sq = peak_sq = 0.0f;
+    vib_above_count = vib_below_count = 0;
+    if ((invalidFlags & fault) != fault)
+    {
+        invalidFlags |= fault;
+        MotionSnapshot_t invalid = {
+            .flags = invalidFlags, .timestamp_ms = HAL_GetTick(),
+            .vibration_events = vibration_events, .impact_events = impact_events
+        };
+        SensorStore_UpdateMotion(&invalid);
+    }
+}
+
 static void Motion_Process(const ADXL345_Data_t *a)
 {
+    uint32_t now = HAL_GetTick();
+    if (haveSample)
+    {
+        uint32_t step = now - lastSample;
+        if (step > motionStats.maxGapMs)
+            motionStats.maxGapMs = step;
+        if (step < MOTION_MIN_STEP_MS || (initialized && step > MOTION_MAX_STEP_MS))
+        {
+            motionStats.timingErrors++;
+            Motion_Interrupt(MOT_FLAG_OVERRUN);
+            if (step < MOTION_MIN_STEP_MS)
+                return; /* Suspiciously close reads may duplicate a sample. */
+        }
+        else if (sample_count && step > windowGap)
+            windowGap = step;
+    }
+    haveSample = true;
+    lastSample = now;
+    if (!sample_count)
+    {
+        windowStart = now;
+        windowGap = 0;
+    }
     if (!initialized)
     {
         gx = a->x;
@@ -685,6 +773,15 @@ static void Motion_Process(const ADXL345_Data_t *a)
 
     if (++sample_count >= MOTION_WINDOW)
     {
+        uint32_t span = now - windowStart;
+        motionStats.lastSpanMs = span;
+        motionStats.lastGapMs = windowGap;
+        if (span < MOTION_MIN_SPAN_MS || span > MOTION_MAX_SPAN_MS)
+        {
+            motionStats.timingErrors++;
+            Motion_Interrupt(MOT_FLAG_OVERRUN);
+            return;
+        }
         float rms = sqrtf(sum_sq / sample_count);
         float peak = sqrtf(peak_sq);
 
@@ -708,13 +805,15 @@ static void Motion_Process(const ADXL345_Data_t *a)
             .roll = roll,
             .pitch = pitch,
             .crest_factor = crest,
-            .timestamp_ms = HAL_GetTick(),
+            .timestamp_ms = now,
             .vibration_events = vibration_events,
             .impact_events = impact_events,
             .flags = MOT_FLAG_VALID | (vibration_active ? MOT_FLAG_VIBRATION : 0U) |
                      (impact ? MOT_FLAG_IMPACT : 0U),
         };
         SensorStore_UpdateMotion(&snapshot);
+        invalidFlags = 0;
+        motionStats.valid++;
 
         sample_count = 0;
         sum_sq = 0;

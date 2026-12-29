@@ -8,6 +8,7 @@ SlopeWatch collects motion and environmental readings from an STM32F411 station 
 |---|---|
 | Understand acquisition, delivery and ownership | [Architecture](docs/architecture.md) |
 | Decode the MCU serial link | [SSP v1](common/ssp-v1.md) |
+| Check Black Pill sampling and runtime faults | [Firmware timing, stack inspection and bench tests](docs/stm32-integrity.md) |
 | Consume either publisher | [MQTT v1](common/mqtt-v1.md) and [examples](common/fixtures/mqtt/) |
 | Collect and view history | [Server setup and API](server/README.md) and [protocol audit](docs/protocol-audit.md) |
 | Run a node | [Gateway](landslided/readme.md) or [iOS build and device tests](iosnode/README.md) |

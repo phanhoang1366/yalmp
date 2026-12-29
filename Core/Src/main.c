@@ -28,6 +28,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "runtime_fault.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -405,6 +406,7 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+  Runtime_Fatal(FAULT_KERNEL_RETURN, 0);
   while (1)
   {
     /* USER CODE END WHILE */
@@ -492,11 +494,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+  Runtime_Fatal(FAULT_HAL, 0);
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
@@ -510,8 +508,8 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+  (void)file;
+  Runtime_Fatal(FAULT_ASSERT, line);
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */

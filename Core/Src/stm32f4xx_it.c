@@ -22,6 +22,7 @@
 #include "stm32f4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "runtime_fault.h"
 #include "cmsis_os2.h"
 /* USER CODE END Includes */
 
@@ -94,7 +95,7 @@ void NMI_Handler(void)
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
-
+  Runtime_Fatal(FAULT_HARD, SCB->CFSR);
   /* USER CODE END HardFault_IRQn 0 */
   while (1)
   {

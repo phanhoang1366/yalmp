@@ -5,9 +5,7 @@ on:
   pull_request:
     paths: &contract_paths
       - common/**
-      - Core/Src/ssp.c
-      - Core/Inc/ssp.h
-      - Core/Inc/sensor_types.h
+      - Core/**
       - landslided/**
       - .github/workflows/contracts.yml
   push:
@@ -26,6 +24,7 @@ jobs:
           python-version: "3.11"
       - run: python -B common/mqtt_subscriber.py --fixtures
       - run: python -B -m unittest discover -s common/tests -v
+      - run: python -B -m unittest discover -s Core/Tests -v
       - run: python -B -m unittest discover -s tests -v
         working-directory: landslided
         env:
