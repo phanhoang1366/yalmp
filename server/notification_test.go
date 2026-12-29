@@ -339,7 +339,11 @@ func TestNotificationAdmin(t *testing.T) {
 // Exercise the storage boundary independently of the real evaluator tests.
 func commitNotice(t *testing.T, a *app, previous *warningView, state string, at int64) *warningView {
 	t.Helper()
-	v := &warningView{Site: "lab-01", Name: "Lab", Mode: a.warnings.profile.Mode, Summary: &siteSummary{Eligible: 1, Reporting: 1}, alerts: previous.alerts}
+	return commitSiteNotice(t, a, "lab-01", previous, state, at)
+}
+func commitSiteNotice(t *testing.T, a *app, site string, previous *warningView, state string, at int64) *warningView {
+	t.Helper()
+	v := &warningView{Site: site, Name: "Lab", Mode: a.warnings.profile.Mode, Summary: &siteSummary{Eligible: 1, Reporting: 1}, alerts: previous.alerts}
 	v.State = state
 	v.At = at
 	v.Policy = "test-policy"

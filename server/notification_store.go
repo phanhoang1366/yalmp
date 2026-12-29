@@ -8,6 +8,28 @@ import (
 	"slices"
 )
 
+// NORMAL closes the checkpoint in the same transaction that queues the
+// final recovery. Keep one accepted escalation per open or still-needed
+// episode. Select its ID through notification_episode in the DELETE itself
+// so a claim, completion or transition cannot interleave with retention.
+const pruneNotifications = `WITH needed(site,episode,destination) AS (
+ SELECT site,episode,destination FROM notification_sites WHERE episode>0
+ UNION
+ SELECT site,episode,destination FROM notifications
+ WHERE status IN ('pending','retrying','sending') AND category='recovery' AND episode>0
+)
+DELETE FROM notifications WHERE id IN (
+ SELECT id FROM notifications
+ WHERE created<? AND status NOT IN ('pending','retrying','sending')
+ AND id NOT IN (
+  SELECT coalesce((SELECT max(n.id) FROM notifications n
+   WHERE n.site=d.site AND n.episode=d.episode AND n.destination=d.destination
+   AND n.category='escalation' AND n.status='delivered'),0)
+  FROM needed d
+ )
+ LIMIT 1000
+)`
+
 // Only confirmed episode edges are durable. Time without evaluator
 // observations (including a restart) never advances a debounce timer.
 type noticeState struct {

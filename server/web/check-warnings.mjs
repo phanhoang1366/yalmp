@@ -226,6 +226,72 @@ try {
       await wait("#traceLegend", "No confirmed state");
       await wait("#transitions", "No confirmed transitions");
       await wait("#sync", "System check");
+      // Surface configuration defects before a warning. Do not manufacture
+      // an inventory link for a device that has never registered.
+      assert.equal(await text("#sitePreflight"), "");
+      sites.sites[0].nodes.push({ id: "typo-01", role: "stationary" });
+      const missing = {
+        connectivity: "Unknown",
+        movement: { state: "no_readings" },
+        preflight: {
+          discovered: false,
+          readiness: "undiscovered",
+          baseline: "unknown",
+          inputs: { T: "no_readings" },
+          capabilities: null,
+        },
+      };
+      sites.assessments["typo-01"] = missing;
+      const originalSummary = init.summary;
+      init.summary = { ...originalSummary, eligible: 3 };
+      await refresh();
+      await wait("#sitePreflight", "2 of 3 configured members discovered");
+      assert.match(await text("#sitePreflight"), /typo-01 · Never registered/);
+      assert.match(
+        await text("#sitePreflight"),
+        /Full maintenance and warning reset are unavailable/,
+      );
+      assert.equal(
+        await page.locator("#members a[href='#node/typo-01']").count(),
+        0,
+      );
+      await check("membership");
+      sites.assessments["typo-01"] = {
+        connectivity: "Disconnected",
+        movement: { state: "stale" },
+        preflight: {
+          discovered: true,
+          readiness: "unavailable",
+          baseline: "required",
+          inputs: { T: "disconnected" },
+          capabilities: { accelerometer: true },
+          last_received_at: sites.at - 7200000,
+        },
+      };
+      await refresh();
+      await wait("#sitePreflight", "typo-01 · Inclination baseline required");
+      assert.doesNotMatch(await text("#sitePreflight"), /Never registered/);
+      assert.match(
+        await text("#members"),
+        /Disconnected .*Last received 2 h ago/,
+      );
+      const reconnected = sites.assessments["typo-01"];
+      reconnected.connectivity = "Reporting";
+      reconnected.preflight.baseline = "available";
+      reconnected.preflight.readiness = "ready";
+      reconnected.preflight.inputs = { T: "good", D: "good", V: "good" };
+      await refresh();
+      await page
+        .locator("#sitePreflight .membership")
+        .waitFor({ state: "detached" });
+      assert.match(
+        await text("#members"),
+        /Reporting · Assessment inputs ready · Baseline available/,
+      );
+      sites.sites[0].nodes.pop();
+      delete sites.assessments["typo-01"];
+      init.summary = originalSummary;
+      await refresh();
       assert.match(await text("#sync"), /03:12:07/);
       assert.match(await text("#contributions"), /Evaluated 15:12:10/);
       const initial = await text("#decision");
@@ -350,6 +416,27 @@ try {
       await check("coverage");
       const retained = recovering(east);
       warnings.sites.east = retained;
+      sites.sites[0].nodes.push({ id: "typo-01", role: "stationary" });
+      sites.assessments["typo-01"] = missing;
+      retained.clearance_blocks = [
+        ...(retained.clearance_blocks ?? []),
+        "movement_incomplete:typo-01/T",
+      ];
+      await refresh();
+      await wait(
+        "#sitePreflight",
+        "Missing movement evidence blocks warning recovery.",
+      );
+      retained.clearance_blocks.pop();
+      sites.sites[0].nodes.pop();
+      delete sites.assessments["typo-01"];
+      sites.summaries.east.maintenance = 1;
+      await refresh();
+      await wait(
+        "#sitePreflight",
+        "Reset unavailable. Put every configured member in maintenance before resetting.",
+      );
+      sites.summaries.east.maintenance = 0;
       await refresh();
       await wait(".decisionGrid", "Recovery blocked");
       assert.match(
@@ -726,8 +813,17 @@ try {
       assert.doesNotMatch(await text("#sites"), /requires less than|0\.8°/);
       warnings.mode = "experimental";
       warnings.notification_mode = "enabled";
+      sites.sites[0].nodes.push({ id: "typo-01", role: "stationary" });
+      sites.assessments["typo-01"] = missing;
       await page.locator("nav a[href='#system']").click();
       await wait("#engine", "Experimental mode");
+      await wait("#engine", "Check typo-01");
+      assert.equal(
+        await page.locator("#engine a[href='#site/east']").count(),
+        1,
+      );
+      sites.sites[0].nodes.pop();
+      delete sites.assessments["typo-01"];
       await wait("#notifications", "Discord notifications are enabled");
       assert(await page.locator("#testNotification").isHidden());
       await page.locator("#notifications summary").first().click();

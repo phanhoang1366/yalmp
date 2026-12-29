@@ -3,6 +3,7 @@ import { type Sites, type Site, siteReason, renderSites } from "./assessment";
 import { local, siteClock } from "./time";
 import { Timeline } from "./timeline";
 import { WarningReset } from "./warning-reset";
+import { membership, memberStatus, siteCheck } from "./preflight";
 import {
   type View,
   type Warnings,
@@ -55,31 +56,50 @@ function nodeDetails(
       const selected = Object.entries(r?.features ?? {})
         .filter(([, f]) => f.node === id && f.contribution != null)
         .map(([k]) => names[k]);
-      const caps = Object.entries(station?.meta?.capabilities ?? {}).map(
-        ([k, on]) => k.replaceAll("_", " ") + (on ? "" : " (unsupported)"),
-      );
+      const check = assessment?.preflight;
+      if (check && !check.discovered) {
+        return `<div class="member"><div>${esc(id)}<small>Configured · Never registered${stale ? " · Last snapshot" : ""}</small></div><span>${esc(member.role ?? "")}</span></div>`;
+      }
+      const caps = Object.entries(
+        (check ? check.capabilities : station?.meta?.capabilities) ?? {},
+      ).map(([k, on]) => k.replaceAll("_", " ") + (on ? "" : " (unsupported)"));
       const reference = assessment?.movement.baseline_state;
       const values = document.createElement("div");
       if (data && assessment) renderSites(values, data, id, clock.stamp);
       const status = [
-        node?.connectivity ??
-          assessment?.connectivity ??
+        assessment?.connectivity ??
+          node?.connectivity ??
           station?.state ??
           "Unknown",
-        station?.maintenance ? "In maintenance" : "",
-        reference === "available"
-          ? "Baseline available"
-          : reference
-            ? explain(reference)
+        check && data
+          ? memberStatus(check, data.at, assessment?.connectivity)
+          : station?.maintenance
+            ? "In maintenance"
             : "",
+        check
+          ? ""
+          : reference === "available"
+            ? "Baseline available"
+            : reference
+              ? explain(reference)
+              : "",
       ]
         .filter(Boolean)
         .join(" · ");
       const reasons = Object.entries(node?.features ?? {})
+        .filter(
+          ([k, f]) =>
+            !check || k in check.inputs || f.quality !== "unsupported",
+        )
         .map(([k, f]) => {
+          // The site and warning endpoints refresh independently. Only
+          // qualify a feature with preflight evidence from the same tick.
+          const quality = data?.at === r?.at ? check?.inputs[k] : undefined;
+          const observation =
+            quality && quality !== f.quality ? { ...f, quality } : f;
           const details = [
             names[k],
-            observationStatus(f, v?.minimum_observation_coverage) ||
+            observationStatus(observation, v?.minimum_observation_coverage) ||
               "Available",
             f.window_s && f.samples + " samples in " + f.window_s + " s",
             f.eligible_ms != null && f.eligible_ms / 1000 + " s observed",
@@ -93,6 +113,7 @@ function nodeDetails(
   <small>${esc(status)}${stale ? " · Last snapshot" : ""}</small></div>
   <details data-key="member-${esc(id)}"><summary>${selected.length ? "Selected for " + esc(selected.join(", ")) : "No selected score contribution"}</summary>
   <div>${esc([member.role, member.comparison_group].filter(Boolean).join(" · "))}</div>
+  ${check ? `<small>${esc([check.deployment_mode && "Published mode · " + check.deployment_mode, check.published_site && "Publisher site · " + check.published_site].filter(Boolean).join(" · "))}</small>` : ""}
   <small>${esc(caps.length ? caps.join(" · ") : "Capabilities unreported")}</small>
   <ul>${reasons}</ul>${values.innerHTML}</details></div>`;
     })
@@ -147,7 +168,7 @@ function overview(
     const showAngle =
       source && measurement != null && !stale && !note.includes(source);
     return `<div class="siteRow">
-  <div><h3><a href="${siteLink(s.id)}">${esc(s.name)}</a></h3><small>${esc(counts(summary))}${stale ? " · Last snapshot" : ""}</small></div>
+  <div><h3><a href="${siteLink(s.id)}">${esc(s.name)}</a></h3><small>${esc(counts(summary))}${stale ? " · Last snapshot" : ""}</small>${membership(s, data)}</div>
   <div>${title}${note ? `<small>${esc(note)}</small>` : ""}${c ? `<small>${esc(candidateLabel(c))} · ${progress(c)}</small>` : ""}</div>
   <div>${score(!stale ? v?.assessment : undefined)}${showAngle ? `<small>${esc(source)} · ${fixed(measurement)}°</small>` : ""}</div>
   <div><a href="${siteLink(s.id)}" aria-label="View assessment for ${esc(s.name)}">View assessment →</a></div></div>`;
@@ -157,7 +178,7 @@ function overview(
     `<h2>Site conditions</h2><small>${notice(w?.notification_mode)}</small>${rows.join("")}`,
   );
 }
-function system(w: Warnings | undefined, error: string) {
+function system(w: Warnings | undefined, error: string, sites?: Sites) {
   const root = el("engine");
   if (!w) {
     root.textContent = error || "Checking evaluator…";
@@ -191,7 +212,15 @@ function system(w: Warnings | undefined, error: string) {
       Object.entries(items)
         .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`)
         .join("") +
-      "</dl>",
+      "</dl>" +
+      (sites?.sites
+        .map((s) => {
+          const problem = membership(s, sites);
+          return problem
+            ? `<p><a href="${siteLink(s.id)}">${esc(s.name)}</a>${problem}</p>`
+            : "";
+        })
+        .join("") ?? ""),
   );
 }
 
@@ -306,7 +335,7 @@ export class WarningDashboard {
       return;
     }
     if (this.view === "system") {
-      system(data, stale);
+      system(data, stale, this.sites);
       return;
     }
     if (this.view === "overview") {
@@ -356,6 +385,10 @@ export class WarningDashboard {
         : "";
     notice.textContent = [fallback, v ? "" : status].filter(Boolean).join(" ");
     this.reset.update(status || fallback ? undefined : v, data?.reset_tokens);
+    paint(
+      el("sitePreflight"),
+      siteCheck(site, this.sites, status ? undefined : v),
+    );
     if (!location.hash.split("/")[1])
       history.replaceState(null, "", siteLink(site.id));
     if (this.previousID !== site.id) {

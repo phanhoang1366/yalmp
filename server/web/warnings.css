@@ -39,6 +39,15 @@
 #resetStatus:empty {
   display: none;
 }
+.membership {
+  margin: 1rem 0;
+  border-left: 3px solid var(--watch);
+  padding-left: 0.85rem;
+}
+.membership ul {
+  margin: 0.5rem 0;
+  padding-left: 1.2rem;
+}
 #resetWarning summary,
 #resetWarning button[type="submit"] {
   color: var(--warn);

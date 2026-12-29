@@ -141,7 +141,7 @@ GET requests use `/api/v1/`. Times are UTC Unix milliseconds unless named otherw
 | Path | Result |
 |---|---|
 | `system` | Server time, uptime, MQTT subscription state, mean messages/s since launch, counters, queue, database bytes and [rolling MOT and ENV delivery timing](timing.md#telemetry-delivery) |
-| `sites` | Site inventory, availability summaries, individual [assessment measurements](assessment.md) and [experimental scores](sai.md) |
+| `sites` | Site inventory, [per-member preflight checks](assessment.md#check-membership-before-monitoring), availability summaries, individual [assessment measurements](assessment.md) and [experimental scores](sai.md) |
 | `warnings` | Last completed evaluation by site, support, evidence, candidate progress and [current recovery checks](warnings.md#current-recovery-checks) |
 | `notifications` | Delivery diagnostics and 25 recent previews. See [administrative tests](notifications.md#delivery-and-inspection). |
 | `experiments/templates`, `experiments`, `experiments/{id}` | Plans, paginated runs and recorded actions. See [recorder access and requests](experiments.md#api) for administrative writes. |

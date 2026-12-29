@@ -342,7 +342,7 @@ func TestHistoricalReferenceBoundary(t *testing.T) {
 }
 func TestEnvironmentalFeatures(t *testing.T) {
 	a := lab(t)
-	base := now() - 3600000
+	base := saiTime - 3600000
 	var batch []sample
 	var late sample
 	for i := 0; i <= 720; i++ {
@@ -387,8 +387,19 @@ func TestEnvironmentalFeatures(t *testing.T) {
 	if w := envWindow(pts, 21600, 5000, .8, true); w["change_pp"] != nil || w["quality"].(coverage).State != "insufficient_history" {
 		t.Fatal(w)
 	}
-	if body := request(t, a, "sites", 200); !strings.Contains(body, `"continuous_s":1095`) || !strings.Contains(body, `"provisional":true`) {
+	// Inserting the hour of synthetic history under -race can take
+	// longer than the sensor's freshness limit. Use the observation clock.
+	report, err := a.siteSnapshot(t.Context(), base+3600000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := encode(report); !strings.Contains(body, `"continuous_s":1095`) || !strings.Contains(body, `"provisional":true`) {
 		t.Fatal(body)
+	}
+	// The late reading contributes to history, but cannot complete the
+	// live soil trend. The rain channel is still independently ready.
+	if m := report.Assessments[late.node]["preflight"].(memberCheck); !m.Discovered || m.Readiness != "partial" || m.Inputs["S"] != "trend_unavailable" || m.Inputs["R"] != "good" || m.Baseline != "not_applicable" {
+		t.Fatal(m)
 	}
 	pts[720].soil = &calibration.Profile{Effective: time.UnixMilli(base + 3500000)}
 	if w := envWindow(pts, 600, 5000, .8, true); w["change_pp"] != nil || w["quality"].(coverage).State != "profile_changed" {

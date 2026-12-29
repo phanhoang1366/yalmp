@@ -59,10 +59,12 @@ func (s siteSummary) qualityReasons() []string {
 
 // Read administrative, connectivity and feature state from one snapshot.
 // Counts use diagnostic reporting. Current measurements have their own clocks.
-func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member, t int64, s *siteSummary, score *saiNode) (object, error) {
-	rows, e := query(ctx, tx, `SELECT node,CASE WHEN meta_seen>? THEN NULL ELSE meta END AS meta,
-		CASE WHEN status_seen>? THEN NULL ELSE status END AS status,
-		CASE WHEN last_seen<=? THEN last_seen END AS last_seen FROM nodes WHERE node=?`, t, t, t, n.ID)
+func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member, t int64, s *siteSummary, score *saiNode) (report object, err error) {
+	rows, e := query(ctx, tx, `SELECT node,site,CASE WHEN meta_seen>?1 THEN NULL ELSE meta END AS meta,
+		CASE WHEN status_seen>?1 THEN NULL ELSE status END AS status,
+		CASE WHEN last_seen<=?1 THEN last_seen END AS last_seen,
+		CASE WHEN meta_seen<=?1 THEN meta_seen END AS meta_seen,
+		CASE WHEN status_seen<=?1 THEN status_seen END AS status_seen FROM nodes WHERE node=?2`, t, n.ID)
 	if e != nil {
 		return nil, e
 	}
@@ -70,7 +72,7 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 	if len(rows) > 0 {
 		station = rows[0]
 	}
-	var meta struct{ Capabilities map[string]bool }
+	var meta publisherInfo
 	if raw, ok := station["meta"].(json.RawMessage); ok {
 		json.Unmarshal(raw, &meta)
 	}
@@ -131,6 +133,12 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 		score.expectsMotion = motionCap
 		score.expectsSoil = configured("soil")
 		score.expectsRain = configured("rain")
+		if err == nil {
+			// Use the same snapshot and the completed per-member features,
+			// including for early returns during maintenance or disconnection.
+			report["connectivity"] = conn
+			report["preflight"] = a.memberCheck(id, t, len(rows) > 0, station, meta, latest, report, *score)
+		}
 	}()
 	*score = a.scoring.node(n, conn, "unsupported")
 	if active != nil {
@@ -156,6 +164,13 @@ func (a *app) assessMember(ctx context.Context, tx *sql.Tx, id string, n member,
 		}
 		if latest["MOT"] == nil {
 			m["state"] = "no_readings"
+			if meta.Capabilities["accelerometer"] {
+				// Explicit capability may arrive before the first sample.
+				m["reference"], e = referenceAt(tx, id, n, t)
+				if e != nil {
+					return nil, e
+				}
+			}
 		}
 	} else if n.Role == "portable" {
 		m["state"] = "portable"

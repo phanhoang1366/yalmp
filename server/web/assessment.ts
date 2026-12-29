@@ -58,6 +58,23 @@ export type Site = {
   timezone?: string;
   nodes: { id: string; role?: string; comparison_group?: string }[];
 };
+export type MemberCheck = {
+  discovered: boolean;
+  last_received_at?: number;
+  published_site?: string;
+  deployment_mode?: string;
+  capabilities: Record<string, boolean> | null;
+  conflicts?: string[];
+  baseline: "available" | "required" | "unknown" | "not_applicable";
+  inputs: Record<string, string>;
+  readiness:
+    | "undiscovered"
+    | "maintenance"
+    | "no_inputs"
+    | "unavailable"
+    | "partial"
+    | "ready";
+};
 type Summary = {
   state: string;
   eligible: number;
@@ -78,6 +95,7 @@ export type Sites = {
       eligible: boolean;
       contributing?: boolean;
       connectivity?: string;
+      preflight?: MemberCheck;
       movement: Motion;
       environment?: { soil?: Sensor; rain?: Sensor };
     }

@@ -14,6 +14,18 @@ function inventory() {
   west.name = "West cutting";
   sites.sites[0].name = east.name;
   sites.sites[1].name = west.name;
+  sites.sites[0].nodes.push({ id: "phone-typo", role: "stationary" });
+  sites.assessments["phone-typo"] = {
+    connectivity: "Unknown",
+    movement: { state: "no_readings" },
+    preflight: {
+      discovered: false,
+      readiness: "undiscovered",
+      baseline: "unknown",
+      inputs: {},
+      capabilities: null,
+    },
+  };
   sites.sites[1].nodes.push({ id: "west-02" });
   sites.assessments["west-02"] = {
     eligible: false,
@@ -275,6 +287,11 @@ try {
           .isVisible(),
       );
       const originalWarning = await page.locator("#sites").innerText();
+      assert.match(
+        originalWarning,
+        /2 of 3 configured members discovered · Check phone-typo/,
+      );
+      assert.doesNotMatch(all, /phone-typo/);
       for (const s of [
         "13.1 °C",
         "75.8% RH",
@@ -292,6 +309,7 @@ try {
       await snapshot("nodes");
       await click(eastToggle);
       assert.deepEqual(await rowIDs(), names.slice(2));
+      assert.equal(await page.locator("#sites").innerText(), originalWarning);
       await click(toggle);
       assert.equal(
         await search.evaluate((e) => e === document.activeElement),
