@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const analysisVersion = "1.2"
+const analysisVersion = "1.3"
 const (
 	maxAnalysisRows = 360000
 	maxStreamRows   = 150000
@@ -75,6 +75,7 @@ type analysis struct {
 	Actions              []recordedAction      `json:"events"`
 	History              object                `json:"history"`
 	Availability         string                `json:"availability"`
+	AnalysisStatus       string                `json:"analysis_status"`
 	Observations         int                   `json:"observation_count"`
 	Streams              []streamReport        `json:"streams"`
 	Results              []measurementResult   `json:"results"`
@@ -89,6 +90,7 @@ type analysis struct {
 	Outcome              string                `json:"outcome"`
 	from, to, configStop int64
 	scanned              int
+	missingTarget        bool
 }
 
 func (a *analysis) note(s string) {
@@ -149,6 +151,7 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 		Methods: []string{
 			"Statistics use original eligible observations. Sample SD requires two values. Percentiles interpolate at (n − 1)p. MAD is the median absolute deviation from the median.",
 			"Coverage is the union of nominal periods starting at valid samples, clipped to the interval. Counts and unsampled time cannot establish packet loss.",
+			"Expected ≈ duration rounded up to whole nominal periods. Distinct ≈ stored envelopes excluding repeated and suspect records. Missing ≈ expected minus distinct, floored at zero. Invalid attempts can be distinct. Usable requires valid motion or at least one fresh ENV field.",
 			"Signed delay is server receipt minus envelope time. Delivery P95 uses nearest rank with at least 20 observations. Device clocks and manual timing add uncertainty.",
 			"Recorded warnings retain their original policy. Assessment quality durations cover at most five seconds after each snapshot. Gaps remain unknown.",
 		}}
@@ -228,7 +231,6 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 	if export != nil {
 		export.start(a, generated)
 	}
-	anyValid := false
 	for _, n := range x.Context.Participants {
 		meta, err := a.nodeHistory(ctx, tx, n)
 		if err != nil {
@@ -249,7 +251,6 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 				return nil, err
 			}
 			s.summarize()
-			anyValid = anyValid || s.report.Valid > 0
 		}
 	}
 	if export != nil {
@@ -260,21 +261,8 @@ func (app *app) analyze(ctx context.Context, id int64, cut int64, export *observ
 	if err = tx.Rollback(); err != nil {
 		return nil, err
 	}
-	a.Availability = "Measurements available"
-	if !anyValid {
-		a.Availability = "No valid measurements"
-	} else {
-		for _, s := range a.Streams {
-			if s.Count > 0 && (s.Valid < s.Count || s.MaxGap != nil && *s.MaxGap > 2*s.Period) {
-				a.Availability = "Partial measurements"
-				break
-			}
-		}
-	}
-	if a.Observations == 0 {
-		a.Availability = "No retained measurements"
-	}
 	a.finishTrials()
+	a.summarizeAvailability()
 	sort.SliceStable(a.Intervals, func(i, j int) bool { return a.Intervals[i].From < a.Intervals[j].From })
 	a.note("Live eligibility per reading, receipt-to-commit delay and uninterrupted candidate histories were not archived.")
 	// Cover both the input stream (including filter history) and archived

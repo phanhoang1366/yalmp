@@ -38,6 +38,7 @@ type Stream = {
   valid: number;
   count: number;
   expected_estimate: number;
+  distinct_estimate: number;
   missing_estimate: NumberOrNull;
   median_ms: NumberOrNull;
   p95_ms: NumberOrNull;
@@ -82,6 +83,10 @@ type Trial = {
         return_ms: NumberOrNull;
         stale_ms: NumberOrNull;
         estimated_missing: NumberOrNull;
+        count: number;
+        distinct_estimate: number;
+        usable_after_restore: NumberOrNull;
+        excluded: Record<string, number>;
         delayed: NumberOrNull;
         received_after_restore: number;
         last_before_at: NumberOrNull;
@@ -276,9 +281,9 @@ function render(a: Analysis, url: string) {
   const delivery = table(
     [
       "Stream",
-      "Valid / stored",
-      "Expected",
-      "Coverage",
+      "Usable / distinct ≈ / stored",
+      "Expected ≈",
+      "Usable time",
       "Delay · median / P95 / max (ms)",
       "Longest gap",
       "Late",
@@ -289,6 +294,8 @@ function render(a: Analysis, url: string) {
         s.stream +
         small("Every " + s.period_ms / 1000 + " s"),
       s.valid +
+        " / " +
+        s.distinct_estimate +
         " / " +
         s.count +
         small(esc(s.status)) +
@@ -311,14 +318,15 @@ function render(a: Analysis, url: string) {
     .map((t) => {
       const fault = run.template === "EXP-07";
       const ts = (v: NumberOrNull) => (v == null ? "—" : stamp(v));
-      const pairs = table(
+      const matches = table(
         fault
           ? [
               "Node",
               "Last before",
               "Stale estimate",
-              "First after",
-              "Late / after restore",
+              "First new usable after restore",
+              "Delayed",
+              "After restore · usable / stored",
               "Missing estimate",
             ]
           : [
@@ -333,16 +341,22 @@ function render(a: Analysis, url: string) {
           esc(m.node) +
             " · " +
             m.stream +
-            small(m.valid + " valid") +
+            small(m.valid + " usable") +
+            (fault
+              ? small(
+                  m.distinct_estimate + " distinct ≈ / " + m.count + " stored",
+                ) + small(pairs(m.excluded))
+              : "") +
             small(esc(m.note)),
           ...(fault
             ? [
                 ts(m.last_before_at),
                 sec(m.stale_ms),
                 ts(m.first_after_at),
-                (m.delayed ?? "—") +
-                  " / " +
-                  (t.restored_at ? m.received_after_restore : "—"),
+                String(m.delayed ?? "—"),
+                t.restored_at != null
+                  ? m.usable_after_restore + " / " + m.received_after_restore
+                  : "—",
                 String(m.estimated_missing ?? "—"),
               ]
             : [
@@ -361,7 +375,7 @@ function render(a: Analysis, url: string) {
           esc(clock.time(t.at)) +
           " · " +
           sec(t.until - t.at),
-        `<p>${esc(t.note)} ${esc(t.state_before)} → ${esc(t.state_during)} ${t.state_after ? " → " + esc(t.state_after) : ""} · ${t.escalations} escalations · ${t.recoveries} recoveries · ${t.samples} assessment samples · peak SAI ${num(t.max_sai)}</p><p>First transition ${sec(t.transition_ms)}${fault ? " · first impaired assessment " + sec(t.degraded_ms) + " · good assessment after restore " + sec(t.assessment_recovery_ms) : ""}</p>${pairs}`,
+        `<p>${esc(t.note)} ${esc(t.state_before)} → ${esc(t.state_during)} ${t.state_after ? " → " + esc(t.state_after) : ""} · ${t.escalations} escalations · ${t.recoveries} recoveries · ${t.samples} assessment samples · peak SAI ${num(t.max_sai)}</p><p>First transition ${sec(t.transition_ms)}${fault ? " · first impaired assessment " + sec(t.degraded_ms) + " · good assessment after restore " + sec(t.assessment_recovery_ms) : ""}</p>${matches}`,
       );
     })
     .join("");
@@ -432,13 +446,14 @@ function render(a: Analysis, url: string) {
     ["report.md", "Markdown report"],
   ];
   return `<div class="expTitle"><h2>Results</h2><button type="button">Recalculate</button></div>
+ <p role="status">${esc(a.availability)}</p>
  <p>${esc(view.objective)}</p>
  ${renderTables(view.primary) || "<p>Insufficient observations for this procedure.</p>"}
  ${(view.notes ?? []).map((note) => "<small>" + esc(note) + "</small>").join("")}
  ${a.charts?.length ? '<div id="resultPlot"></div>' : ""}
  ${renderTables(view.response)}
  <div class="expButtons">${files.map(([v, l]) => `<a href="${url}?format=${v}&amp;${esc(query)}" download>${l}</a>`).join("")}</div>
- <small>${esc(a.availability)} · ${a.observation_count} stored readings · ${esc(clock.zone)} · cutoff ${stamp(Date.parse(a.data_cutoff))}</small>
+ <small>${a.observation_count} stored records · ${esc(clock.zone)} · cutoff ${stamp(Date.parse(a.data_cutoff))}</small>
  ${a.limitations
    .filter((s) =>
      /Incomplete|Interrupted|change|expire|No assessment|Configured or supported|No eligible|No .*measurements|exceeded/.test(

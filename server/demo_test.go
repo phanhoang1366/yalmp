@@ -160,4 +160,5 @@ func TestGenerateDemo(t *testing.T) {
 		t.Fatal(e)
 	}
 	rainFixture(t, a, at-1800000)
+	outageFixture(t, a, at-2500000)
 }

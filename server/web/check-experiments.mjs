@@ -1,15 +1,39 @@
 import { strict as assert } from "node:assert";
 
 // Runs inside check-maintenance's isolated, authenticated loopback preview.
-export async function checkExperiments(page, origin, check) {
+export async function checkExperiments(
+  page,
+  origin,
+  check,
+  deferCatalog = false,
+) {
   const click = async (name) =>
     page.getByRole("button", { name, exact: true }).click();
   const wait = async (selector, text) =>
     page.locator(selector).getByText(text).first().waitFor();
+  const templates = page.locator(
+    '#expStart[data-ready="1"] select[name=template]:enabled',
+  );
+  const waitForForm = async () => {
+    const problem = page.locator("#expProblem").filter({ hasText: /\S/ });
+    const blocked = page.locator("#expIntro").filter({
+      hasText: /Read only|No monitoring sites|Open running experiment/,
+    });
+    try {
+      await templates.or(problem).or(blocked).first().waitFor();
+    } catch (cause) {
+      throw new Error("Timed out waiting for the experiment template form", {
+        cause,
+      });
+    }
+    if (!(await templates.isVisible())) {
+      const reason = await problem.or(blocked).first().innerText();
+      assert.fail("Experiment template form unavailable · " + reason);
+    }
+  };
   const start = async (template) => {
-    await page
-      .locator("#expStart select[name=template]")
-      .selectOption(template);
+    await waitForForm();
+    await templates.selectOption(template);
     if (template === "EXP-02") {
       await page.fill("#expStart input[name=length_mm]", "300");
       await page.selectOption(
@@ -22,15 +46,64 @@ export async function checkExperiments(page, origin, check) {
     await wait("#expIntro", "<img src=x> board");
     assert.equal(await page.locator("#expIntro img").count(), 0);
   };
-  await page.goto(origin + "/#experiments");
-  await wait("#expLive", "duo-s-01");
-  await wait("#expLive", "iphone6s-01");
-  await wait("#expLive", "Stale");
-  assert.equal(await page.locator("#expStart select option").count(), 9);
+  // Exercise live readings arriving first in one variant. The others use
+  // the ordinary network order. Release even when a live check fails.
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const holdTemplates = async (route) => {
+    await gate;
+    await route.fallback();
+  };
+  const catalog = "**/api/v1/experiments/templates";
+  if (deferCatalog) await page.route(catalog, holdTemplates);
+  try {
+    await page.goto(origin + "/#experiments");
+    await wait("#expLive", "duo-s-01");
+    await wait("#expLive", "iphone6s-01");
+    await wait("#expLive", "Stale");
+  } finally {
+    release();
+    if (deferCatalog) await page.unroute(catalog, holdTemplates);
+  }
+  await waitForForm();
+  assert.deepEqual(
+    (
+      await templates
+        .locator("option")
+        .evaluateAll((options) => options.map((o) => o.value))
+    ).sort(),
+    [
+      "CUSTOM",
+      "EXP-01",
+      "EXP-02",
+      "EXP-03",
+      "EXP-04",
+      "EXP-05A",
+      "EXP-05B",
+      "EXP-06",
+      "EXP-07",
+    ],
+    "Experiment catalog must offer all nine templates",
+  );
   await check("new-run");
+  await page.getByRole("link", { name: "Synthetic repeated arrivals" }).click();
+  await wait("#expResults", "Usable delivered after restore");
+  const outage = page
+    .locator("#expResults table")
+    .filter({ hasText: "Usable delivered after restore" });
+  const cells = await outage
+    .locator("tbody tr")
+    .filter({ hasText: "duo-s-01 · MOT" })
+    .locator("td")
+    .allTextContents();
+  assert.deepEqual(cells.slice(2), ["3", "3", "0", "3", "0", "0"]);
+  await page.locator("#expBack").click();
   await page.getByRole("link", { name: "Synthetic plate response" }).click();
   await wait("#expResults", "Already wet");
   await wait("#expResults", "24.999");
+  await wait("#expResults", "42 valid rain plate readings");
   const primary = page.locator("#expResults table").first();
   assert.equal(await primary.locator("tbody tr").count(), 6);
   assert.doesNotMatch(await primary.innerText(), /Angle|Bias|RMSE|SAI|wet = 1/);
@@ -70,8 +143,22 @@ export async function checkExperiments(page, origin, check) {
   await page.locator("#resultPlot svg").click();
   await page.locator("#resultPlot").scrollIntoViewIfNeeded();
   await check("analysis");
-  await click("Recalculate");
+  const [fresh] = await Promise.all([
+    page.waitForResponse(/\/experiments\/\d+\/analysis\?timezone=/),
+    click("Recalculate"),
+  ]);
+  assert(fresh.ok(), "Recalculation request failed");
   await wait("#expResults", "equal steps");
+  const result = await fresh.json();
+  assert.equal(
+    await page.locator('#expResults > [role="status"]').innerText(),
+    result.availability,
+  );
+  assert(
+    (
+      await page.locator("#expResults a[download]").first().getAttribute("href")
+    ).includes(result.dataset_id),
+  );
   await page.locator("#expBack").click();
   await start("EXP-02");
   const input = page.locator("#expConfirm input[name=value]");

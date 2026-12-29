@@ -6,6 +6,7 @@ import (
 )
 
 type observationWindow struct {
+	Filtered    int          `json:"filtered_count,omitempty"`
 	Duration    int64        `json:"duration_ms"`
 	Expected    int64        `json:"expected"`
 	Included    int          `json:"included"`
@@ -54,7 +55,7 @@ func (c *rangeCounts) label() string {
 }
 
 func (o *observationWindow) label() string {
-	text := "Complete"
+	text := "Raw interval covered"
 	if o.Included == 0 {
 		text = "No eligible observations"
 	} else if o.Interrupted {
@@ -62,6 +63,8 @@ func (o *observationWindow) label() string {
 	}
 	if o.Withheld {
 		text += " · Derivations withheld after configuration change"
+	} else if o.Included > 0 && o.Filtered == 0 {
+		return text + " · Filtered values not ready"
 	}
 	if o.Range != nil && o.Range.Within == o.Range.Eligible && o.Range.Eligible > 0 {
 		return text
@@ -105,30 +108,33 @@ func (s *runStream) soilWindow(i int) *observationWindow {
 	o.Withheld = hi > s.meta.calEnd
 	q := s.soilQuality[i+1]
 	o.WarmSamples, o.Warmups = q["warm-up"], q["warm-up starts"]
+	var filtered []seriesPoint
+	if f := s.channels["Soil filtered"]; f != nil {
+		filtered = subSeries(f.points, lo, hi)
+		o.Filtered = len(filtered)
+	}
 	cal := s.n.Soil
 	if !cal.SoilUsable() || lo >= s.meta.calEnd {
 		return o
 	}
 	c := &rangeCounts{Revision: cal.Version, Dry: *cal.Dry, Wet: *cal.Wet, Provisional: *cal.Provisional}
 	o.Range = c
-	if f := s.channels["Soil filtered"]; f != nil {
-		for _, v := range subSeries(f.points, lo, hi) {
-			switch cal.SoilRange(v.Value).Status {
-			case "beyond_wet_reference":
-				c.BeyondWet++
-			case "beyond_dry_reference":
-				c.BeyondDry++
-			case "at_wet_reference":
-				c.AtWet++
-			case "at_dry_reference":
-				c.AtDry++
-			case "within_range":
-				c.Within++
-			default:
-				continue
-			}
-			c.Eligible++
+	for _, v := range filtered {
+		switch cal.SoilRange(v.Value).Status {
+		case "beyond_wet_reference":
+			c.BeyondWet++
+		case "beyond_dry_reference":
+			c.BeyondDry++
+		case "at_wet_reference":
+			c.AtWet++
+		case "at_dry_reference":
+			c.AtDry++
+		case "within_range":
+			c.Within++
+		default:
+			continue
 		}
+		c.Eligible++
 	}
 	if c.Eligible > 0 {
 		c.Clamped = numeric(100 * float64(c.BeyondWet+c.BeyondDry) / float64(c.Eligible))
@@ -183,6 +189,7 @@ func (s *runStream) applicability() bool {
 	case c != nil:
 		s.a.note(prefix + " · No eligible observations. Check invalid readings and exclusions.")
 	case enabled || configured:
+		s.a.missingTarget = true
 		if s.a.History["outside_retention"] == true {
 			s.a.note(prefix + " · Outside retention. Observations may have expired.")
 		} else {

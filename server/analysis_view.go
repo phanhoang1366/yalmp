@@ -521,6 +521,16 @@ func (v *reportView) plateTables(a *analysis) {
 	v.Notes = append(v.Notes, "State times include settling. A first observation may continue an earlier state. The time between readings does not measure physical drying duration.")
 }
 
+func excludedText(excluded map[string]int) string {
+	var parts []string
+	for _, reason := range []string{"repeated", "suspect clock", "invalid", "no fresh fields", "before interruption"} {
+		if n := excluded[reason]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, reason))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
 func (v *reportView) trialTables(a *analysis, stamp func(int64) string) {
 	var rows, timing, counts, changes [][]string
 	kind := a.Run.Template
@@ -558,14 +568,17 @@ func (v *reportView) trialTables(a *analysis, stamp func(int64) string) {
 			} else if kind == "EXP-06" {
 				timing = append(timing, []string{title, m.Node + " · " + m.Stream, fixedText(m.Inclination, 3), fixedText(m.Rain, 1), fixedText(m.Soil, 1), elapsedText(m.ResponseMS), elapsedText(m.ReturnMS), m.Note})
 			} else {
-				delayed, recovered := "", ""
+				delayed, arrived, usable := "", "", ""
 				if m.Delayed != nil {
 					delayed = strconv.Itoa(*m.Delayed)
 				}
 				if t.Restored != nil {
-					recovered = strconv.Itoa(m.Recovered)
+					arrived = strconv.Itoa(m.Recovered)
+					usable = strconv.Itoa(*m.UsableAfter)
 				}
-				timing = append(timing, []string{title, m.Node + " · " + m.Stream, elapsedText(m.Stale), fmtAt(m.First), count(m.Missing), delayed, recovered})
+				stream := m.Node + " · " + m.Stream
+				counts = append(counts, []string{title, stream, count(m.Expected), strconv.Itoa(m.Count), strconv.Itoa(m.Distinct), count(m.Missing), strconv.Itoa(m.Valid), usable})
+				timing = append(timing, []string{title, stream, excludedText(m.Excluded), delayed, arrived, elapsedText(m.Stale), fmtAt(m.First)})
 			}
 		}
 	}
@@ -585,7 +598,9 @@ func (v *reportView) trialTables(a *analysis, stamp func(int64) string) {
 		v.Notes = append(v.Notes, "Highest recorded state · "+a.Warnings.Highest)
 	case "EXP-07":
 		addTable(&v.Primary, "Interruptions and site observations", []string{"Fault", "Target", "Start", "Restore", "First impaired assessment (s)", "First good after restore (s)"}, rows)
-		addTable(&v.Primary, "Telemetry by participant", []string{"Fault", "Stream", "Stale estimate (s)", "First valid after", "Missing ≈", "Delayed", "Arrived after restore"}, timing)
+		addTable(&v.Primary, "During the interruption", []string{"Fault", "Stream", "Expected ≈", "Stored", "Distinct ≈", "Missing ≈", "Usable", "Usable delivered after restore"}, counts)
+		addTable(&v.Detail, "Delivery during interruptions", []string{"Fault", "Stream", "Excluded from usable", "Delayed", "All arrivals after restore", "Stale estimate (s)", "First new usable after restore"}, timing)
+		v.Notes = append(v.Notes, "Estimates use the saved cadence and envelope time. Missing counts gaps in distinct records. Only usable readings count toward measurement coverage.")
 		addTable(&v.Response, "Warning states at fault boundaries", []string{"Fault", "Before → end → after", "Escalations", "Recoveries", "Context"}, changes)
 	}
 }

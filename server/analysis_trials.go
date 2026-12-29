@@ -30,11 +30,11 @@ type trial struct {
 	next         int64
 }
 type trialMatch struct {
+	observationCounts
 	Rain        *float64 `json:"last_rain_adc"`
 	Soil        *float64 `json:"last_soil_adc"`
 	Node        string   `json:"node"`
 	Stream      string   `json:"stream"`
-	Valid       int      `json:"valid"`
 	Impacts     *int64   `json:"impacts"`
 	Starts      *int64   `json:"starts"`
 	Peak        *float64 `json:"peak_g"`
@@ -46,7 +46,9 @@ type trialMatch struct {
 	First       *int64   `json:"first_after_at"`
 	Stale       *int64   `json:"stale_ms"`
 	Delayed     *int     `json:"delayed"`
-	Recovered   int      `json:"received_after_restore"`
+	Recovered   int      `json:"received_after_restore"` // Legacy count of all arrivals.
+	UsableAfter *int     `json:"usable_after_restore"`
+	Expected    *int64   `json:"expected_estimate"`
 	Missing     *int64   `json:"estimated_missing"`
 	Note        string   `json:"note"`
 }
@@ -76,6 +78,7 @@ func (a *analysis) buildTrials() error {
 	a.note("Trial associations are temporal. Absent detections can reflect missing history. No individual action establishes causation.")
 	if fault {
 		a.note("Fault staleness is a cadence estimate. No live per-node failure log, acquisition-loss count or exact service downtime was recorded. Recovery uses the first good site sample.")
+		a.Methods = append(a.Methods, "Fault windows include the start and exclude restoration. Assignment uses envelope time (gateway receipt or publisher measurement), an estimate of capture time. After restore counts server receipts at or after restoration for those envelopes only. First new reading uses a subsequent envelope. An interruption may prevent acquisition entirely.")
 	} else {
 		a.note("Response timing uses the first recorded impact, vibration start or relevant classification. Events may precede the operator marker. A missing response time is inconclusive.")
 	}
@@ -218,6 +221,7 @@ func (s *runStream) matchTrials() {
 			continue
 		}
 		m := trialMatch{Node: r.Node, Stream: r.Kind}
+		m.Excluded = map[string]int{}
 		lo, hi := index(t.At), index(t.Until)
 		if r.Delayed != nil {
 			m.Delayed = new(int)
@@ -231,30 +235,39 @@ func (s *runStream) matchTrials() {
 				}
 			}
 			if t.Restored != nil {
+				m.UsableAfter = new(int)
 				for _, e := range s.events[hi:] {
 					if e.at >= t.next {
 						break
 					}
-					if e.valid && e.seen >= t.Until {
+					if e.valid && e.latest >= t.Until && e.seen >= t.Until {
 						m.First = &e.at
 						break
 					}
 				}
 			}
-			missing := max(0, (t.Until-t.At+r.Period-1)/r.Period-int64(hi-lo))
-			m.Missing = &missing
+			expected := expectedObservations(t.At, t.Until, r.Period)
+			m.Expected = &expected
 		}
 		for _, e := range s.events[lo:hi] {
-			if m.Delayed != nil && deliveryGate(e.seen-e.at, r.DelayLimit) == "delayed" {
+			// A fresh field can still predate a short fault. Keep its
+			// envelope in transport counts without claiming recovery.
+			if fault && e.valid && e.latest < t.At {
+				e.valid, e.reason = false, "before interruption"
+			}
+			m.record(e)
+			if e.distinct && m.Delayed != nil && deliveryGate(e.seen-e.at, r.DelayLimit) == "delayed" {
 				*m.Delayed++
 			}
 			if t.Restored != nil && e.seen >= t.Until {
 				m.Recovered++
+				if e.valid {
+					*m.UsableAfter++
+				}
 			}
 			if !e.valid {
 				continue
 			}
-			m.Valid++
 			if r.Kind == "MOT" {
 				if m.Impacts == nil {
 					m.Impacts = new(int64)
@@ -274,11 +287,12 @@ func (s *runStream) matchTrials() {
 			}
 		}
 		if fault {
+			m.Missing = m.missing(*m.Expected)
 			if m.Last != nil {
 				last := *m.Last
 				limit := s.n.Cadence.limit(r.Kind)
 				for _, e := range s.events[lo:hi] {
-					if e.valid && e.at-last <= limit && e.seen <= last+limit {
+					if e.valid && e.latest >= t.At && e.at-last <= limit && e.seen <= last+limit {
 						last = e.at
 					}
 				}

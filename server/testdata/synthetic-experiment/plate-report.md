@@ -48,7 +48,7 @@ EXP-05A v1 · Run 1 · lab-01 · completed
 
 ## Measurement results
 
-Measurements available · 471 stored observations
+Results available · 42 valid rain plate readings · 471 stored records
 
 ### Rain plate response
 
@@ -111,10 +111,10 @@ Initial state · NORMAL (start snapshot). New transitions · 0. Highest recorded
 
 ## Delivery and data completeness
 
-| Stream | Stored | Valid | Expected ≈ | Coverage % | Median delay (ms) | P95 (ms) |
-|---|---|---|---|---|---|---|
-| duo-s-01 · MOT | 392 | 392 | 393 | 99.862 | 143.0 | 143.0 |
-| duo-s-01 · ENV | 79 | 79 | 79 | 99.610 | 256.0 | 256.0 |
+| Stream | Stored | Distinct ≈ | Usable | Expected ≈ | Missing ≈ | Usable time % | Median delay (ms) | P95 (ms) |
+|---|---|---|---|---|---|---|---|---|
+| duo-s-01 · MOT | 392 | 392 | 392 | 393 | 1 | 99.862 | 143.0 | 143.0 |
+| duo-s-01 · ENV | 79 | 79 | 79 | 79 | 0 | 99.610 | 256.0 | 256.0 |
 
 ## Limitations
 
@@ -126,10 +126,11 @@ Initial state · NORMAL (start snapshot). New transitions · 0. Highest recorded
 
 - Statistics use original eligible observations. Sample SD requires two values. Percentiles interpolate at (n − 1)p. MAD is the median absolute deviation from the median.
 - Coverage is the union of nominal periods starting at valid samples, clipped to the interval. Counts and unsampled time cannot establish packet loss.
+- Expected ≈ duration rounded up to whole nominal periods. Distinct ≈ stored envelopes excluding repeated and suspect records. Missing ≈ expected minus distinct, floored at zero. Invalid attempts can be distinct. Usable requires valid motion or at least one fresh ENV field.
 - Signed delay is server receipt minus envelope time. Delivery P95 uses nearest rank with at least 20 observations. Device clocks and manual timing add uncertainty.
 - Recorded warnings retain their original policy. Assessment quality durations cover at most five seconds after each snapshot. Gaps remain unknown.
 - Expected counts use the observation duration. Exclusions include adjustment, settling, readings after the deadline and invalid samples within the interval.
 
-Analysis 1.2 · cutoff 2026-12-20 19:35:00.000 +07:00 · generated 2026-12-20 19:35:01.000 +07:00 · Asia/Ho_Chi_Minh
+Analysis 1.3 · cutoff 2026-12-20 19:35:00.000 +07:00 · generated 2026-12-20 19:35:01.000 +07:00 · Asia/Ho_Chi_Minh
 
-Data ID ede50fa8f37e0f5c2b57703cb07feaef6d84181633fea2faa052ae83396c8ff9
+Data ID a144a026628fea6718e088e6e4c2e10c3ed03fdd83c51e893dfc334efaaf1aa7

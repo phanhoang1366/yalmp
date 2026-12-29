@@ -72,17 +72,45 @@ func (a *analysis) nodeHistory(ctx context.Context, tx *sql.Tx, n participant) (
 	return m, rows.Err()
 }
 
+// Count envelopes once across fields. Ingestion already handles transport
+// duplicates. Failure reports can be distinct but unusable.
+type observationCounts struct {
+	Count    int            `json:"count"`
+	Distinct int            `json:"distinct_estimate"`
+	Valid    int            `json:"valid"`
+	Excluded map[string]int `json:"excluded"`
+}
+
+func (c *observationCounts) record(e observedPoint) {
+	c.Count++
+	if e.distinct {
+		c.Distinct++
+	}
+	if e.valid {
+		c.Valid++
+	} else {
+		c.Excluded[e.reason]++
+	}
+}
+
+func (c observationCounts) missing(expected int64) *int64 {
+	n := max(0, expected-int64(c.Distinct))
+	return &n
+}
+
+func expectedObservations(from, to, period int64) int64 {
+	return (max(0, to-from) + period - 1) / period
+}
+
 type streamReport struct {
+	observationCounts
 	Node       string         `json:"node"`
 	Kind       string         `json:"stream"`
 	Period     int64          `json:"period_ms"`
-	Count      int            `json:"count"`
-	Valid      int            `json:"valid"`
 	Expected   int64          `json:"expected_estimate"`
 	Missing    *int64         `json:"missing_estimate"`
 	MaxGap     *int64         `json:"max_gap_ms"`
 	Coverage   *float64       `json:"coverage_pct"`
-	Excluded   map[string]int `json:"excluded"`
 	Phases     map[string]int `json:"phases,omitempty"`
 	DelayCount int            `json:"delay_count"`
 	DelayLimit int64          `json:"delay_limit_ms,omitempty"`
@@ -103,6 +131,9 @@ type rawRecord struct {
 }
 type observedPoint struct {
 	at, seen        int64
+	latest          int64 // newest eligible field acquisition, or MOT envelope time
+	distinct        bool
+	reason          string
 	valid, active   bool
 	impacts, starts int64
 }
@@ -137,7 +168,8 @@ func newRunStream(a *analysis, n participant, m nodeArchive, kind string) *runSt
 		period = n.EnvMS
 		limit = n.EnvMS
 	}
-	r := streamReport{Node: n.ID, Kind: kind, Period: max(1, period), DelayLimit: limit, Excluded: map[string]int{}}
+	r := streamReport{Node: n.ID, Kind: kind, Period: max(1, period), DelayLimit: limit}
+	r.Excluded = map[string]int{}
 	if limit > 0 && a.configStop == a.to {
 		r.Delayed = new(int)
 	}
@@ -187,8 +219,8 @@ func (s *runStream) scan(ctx context.Context, tx *sql.Tx, export *observationsCS
 		} else if p.repeat {
 			reason = "repeated"
 		}
+		distinct := reason == ""
 		if p.at >= a.from && p.at < a.to {
-			r.Count++
 			if len(a.Run.Steps) > 0 {
 				_, phase := a.Run.phase(p.at)
 				if r.Phases == nil {
@@ -197,7 +229,7 @@ func (s *runStream) scan(ctx context.Context, tx *sql.Tx, export *observationsCS
 				r.Phases[phase]++
 			}
 			a.Observations++
-			if reason == "" {
+			if distinct {
 				delay := p.seen - p.at
 				s.delays = append(s.delays, float64(delay))
 				if r.Delayed != nil && deliveryGate(delay, r.DelayLimit) == "delayed" {
@@ -215,20 +247,20 @@ func (s *runStream) scan(ctx context.Context, tx *sql.Tx, export *observationsCS
 			s.session, s.gateway = p.session, p.gateway
 		}
 		var valid bool
+		latest := p.at
 		if r.Kind == "MOT" {
 			valid, reason = s.motion(p, reason, export)
 		} else {
-			valid, reason = s.environment(p, reason, export)
+			latest, reason = s.environment(p, reason, export)
+			valid = reason == ""
 		}
 		if p.at < a.from || p.at >= a.to {
 			continue
 		}
-		if valid {
-			r.Valid++
-		} else {
-			r.Excluded[reason]++
-		}
-		s.events = append(s.events, observedPoint{p.at, p.seen, valid, p.data["vibration_active"] == true, p.impacts, p.starts})
+		e := observedPoint{at: p.at, seen: p.seen, latest: latest, distinct: distinct, valid: valid, reason: reason,
+			active: p.data["vibration_active"] == true, impacts: p.impacts, starts: p.starts}
+		r.record(e)
+		s.events = append(s.events, e)
 	}
 	// Failed acquisitions use the envelope time. A later envelope may
 	// contain an older, valid acquisition with a field-specific age.
@@ -324,8 +356,8 @@ func (s *runStream) motion(p rawRecord, reason string, export *observationsCSV) 
 	return reason == "", reason
 }
 
-func (s *runStream) environment(p rawRecord, base string, export *observationsCSV) (bool, string) {
-	valid := false
+func (s *runStream) environment(p rawRecord, base string, export *observationsCSV) (int64, string) {
+	var latest int64
 	why := "no fresh fields"
 	if base != "" {
 		why = base
@@ -344,6 +376,7 @@ func (s *runStream) environment(p rawRecord, base string, export *observationsCS
 			switch {
 			case raw == nil:
 				q = "invalid"
+				why = "invalid"
 			case ageMS > s.filter.gap:
 				q = "stale"
 			case at <= s.last[c.key]:
@@ -352,7 +385,7 @@ func (s *runStream) environment(p rawRecord, base string, export *observationsCS
 				q = "before run"
 			default:
 				s.last[c.key] = at
-				valid = true
+				latest = max(latest, at)
 				if c.key == "soil_raw" || c.key == "rain_raw" {
 					v := int(*raw)
 					adc = &v
@@ -459,7 +492,10 @@ func (s *runStream) environment(p rawRecord, base string, export *observationsCS
 			export.field(p, at, c.key, unit, raw, q, filtered, relative, state, quality)
 		}
 	}
-	return valid, why
+	if latest > 0 {
+		return latest, ""
+	}
+	return 0, why
 }
 
 func temporalCoverage(points []seriesPoint, from, to, period int64) *float64 {
@@ -480,7 +516,7 @@ func temporalCoverage(points []seriesPoint, from, to, period int64) *float64 {
 
 func (s *runStream) summarize() {
 	a, r := s.a, &s.report
-	r.Expected = (a.to - a.from + r.Period - 1) / r.Period
+	r.Expected = expectedObservations(a.from, a.to, r.Period)
 	r.Status = "Capability metadata unavailable at start"
 	if r.Kind == "MOT" && r.Count == 0 {
 		if enabled, known := s.n.Capabilities["accelerometer"]; known && !enabled {
@@ -514,8 +550,7 @@ func (s *runStream) summarize() {
 		if r.Valid == 0 {
 			r.Status = "No valid observations"
 		}
-		missing := max(0, r.Expected-int64(len(s.delays)))
-		r.Missing = &missing
+		r.Missing = r.missing(r.Expected)
 	} else {
 		r.Delayed = nil
 	}

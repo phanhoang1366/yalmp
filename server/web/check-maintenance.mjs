@@ -115,7 +115,12 @@ try {
         );
         await check("local-notifications");
       }
-      await checkExperiments(page, origin, check);
+      await checkExperiments(
+        page,
+        origin,
+        check,
+        width === 1200 && colorScheme === "light",
+      );
       await page.goto(origin + "/#node/duo-s-01");
       await page.reload();
       const start = management.getByRole("button", {

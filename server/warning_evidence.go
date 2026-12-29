@@ -75,6 +75,13 @@ func (p warningProfile) movement(s saiProfile, n saiNode) motionEvidence {
 	return m
 }
 
+// Clearance divides two sums of at most five nonnegative weights, with
+// one possible soil fraction product. Allow only their rounding error
+// (eight binary64 epsilons relative to the required fraction).
+func meetsClearanceCoverage(observed, required float64) bool {
+	return observed >= required || required-observed <= required*(8*0x1p-52)
+}
+
 func (p warningProfile) evidence(s saiProfile, r saiResult) warningFrame {
 	b := warningFrame{Result: r, Clocks: map[string]evidenceClock{}, Motion: []motionEvidence{}, Blocks: []string{}, scoreReady: true}
 	b.ObservationMinimum = s.Minimum
@@ -163,7 +170,7 @@ func (p warningProfile) evidence(s saiProfile, r saiResult) warningFrame {
 	if total > 0 {
 		b.ClearFraction = observed / total
 	}
-	if b.ClearFraction < p.ClearFraction || len(b.clearKeys) == 0 {
+	if !meetsClearanceCoverage(b.ClearFraction, p.ClearFraction) || len(b.clearKeys) == 0 {
 		b.Blocks = append(b.Blocks, "insufficient_evidence")
 	}
 	if !b.scoreReady {

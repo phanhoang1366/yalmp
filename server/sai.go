@@ -151,7 +151,7 @@ func (p saiProfile) duration(key, reason string, d saiDuration, seconds int64) s
 	if reason != "" {
 		m.Quality = reason
 	} else if d.samples >= 2 && fraction >= p.Minimum &&
-		float64(d.lastSeen-d.firstSeen+d.step) >= p.Minimum*float64(seconds*1000) {
+		float64(d.lastSeen-d.firstSeen+d.step)/float64(seconds*1000) >= p.Minimum {
 		m.measure(100*float64(d.confirmed)/float64(d.observed), nil)
 	}
 	return p.feature(key, m)

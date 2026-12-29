@@ -165,7 +165,7 @@ func (o *observationsCSV) start(a *analysis, generated time.Time) {
 	o.a = a
 	o.id = strconv.FormatInt(a.Run.ID, 10)
 	o.cut = a.Cutoff.Format(time.RFC3339Nano)
-	o.w.Write([]string{"experiment", "template", "cutoff_utc", "step", "phase", "node", "stream", "envelope_utc", "source_stamp", "basis", "measurement_utc", "received_utc", "session", "gateway", "sequence", "extended_tick", "measurement", "unit", "raw", "validity", "filtered_adc", "derived", "derived_unit", "plate", "soil_quality", "live_eligible", "confirmed_reference", "reference_unit", "impacts_delta", "vibration_starts_delta", "impact_flag", "vibration_active", "impact_counter", "vibration_counter", "version", "generated_utc", "step_label", "reference_basis", "confirmed_utc", "reference_provenance", "raw_range", "filtered_range", "clamped", "calibration_version", "provisional", "dry_adc", "wet_adc"})
+	o.w.Write([]string{"experiment", "template", "cutoff_utc", "step", "phase", "node", "stream", "envelope_utc", "source_stamp", "basis", "measurement_utc", "received_utc", "session", "gateway", "sequence", "extended_tick", "measurement", "unit", "raw", "validity", "filtered_adc", "derived", "derived_unit", "plate", "soil_quality", "live_eligible", "confirmed_reference", "reference_unit", "impacts_delta", "vibration_starts_delta", "impact_flag", "vibration_active", "impact_counter", "vibration_counter", "version", "generated_utc", "step_label", "reference_basis", "confirmed_utc", "reference_provenance", "raw_range", "filtered_range", "clamped", "calibration_version", "provisional", "dry_adc", "wet_adc", "repeated", "suspect"})
 }
 func (o *observationsCSV) field(p rawRecord, at int64, name, unit string, raw *float64, reason string, filtered, derived *float64, plate, quality string) {
 	x := o.a.Run
@@ -226,7 +226,8 @@ func (o *observationsCSV) field(p rawRecord, at int64, name, unit string, raw *f
 			extra[6] = strconv.Itoa(*c.Wet)
 		}
 	}
-	o.w.Write(append(row, extra...))
+	row = append(row, extra...)
+	o.w.Write(append(row, strconv.FormatBool(p.repeat), strconv.FormatBool(p.suspect)))
 }
 func (x experiment) csvStep(step int) (string, string, string) {
 	if step < 1 || step > len(x.Steps) {
@@ -243,15 +244,16 @@ func (o *observationsCSV) finish() error { o.w.Flush(); return o.w.Error() }
 func (a *analysis) resultsCSV(out io.Writer) {
 	w := csv.NewWriter(out)
 	defer w.Flush()
-	w.Write([]string{"experiment", "template", "site", "version", "cutoff_utc", "step", "node", "measurement", "unit", "basis", "reference", "reference_unit", "count", "mean", "median", "sd", "min", "max", "range", "p05", "p95", "mad", "bias", "mae", "rmse", "max_abs_error", "coverage_pct", "excluded", "value", "availability", "note", "generated_utc", "dataset_id", "step_label", "reference_basis", "confirmed_utc", "reference_provenance", "duration_ms", "expected", "longest_gap_ms", "significant_gaps", "segments", "interrupted", "warmup_periods", "warmup_samples", "calibration_version", "provisional", "dry_adc", "wet_adc", "calibrated_count", "beyond_dry", "at_dry", "within", "at_wet", "beyond_wet", "clamped_pct"})
-	write := func(r measurementResult, value *float64, status, note string) {
+	w.Write([]string{"experiment", "template", "site", "version", "cutoff_utc", "step", "node", "measurement", "unit", "basis", "reference", "reference_unit", "count", "mean", "median", "sd", "min", "max", "range", "p05", "p95", "mad", "bias", "mae", "rmse", "max_abs_error", "coverage_pct", "excluded", "value", "availability", "note", "generated_utc", "dataset_id", "step_label", "reference_basis", "confirmed_utc", "reference_provenance", "duration_ms", "expected", "longest_gap_ms", "significant_gaps", "segments", "interrupted", "warmup_periods", "warmup_samples", "calibration_version", "provisional", "dry_adc", "wet_adc", "calibrated_count", "beyond_dry", "at_dry", "within", "at_wet", "beyond_wet", "clamped_pct", "stored", "distinct_estimate", "usable", "expected_estimate", "missing_estimate", "received_after_restore", "usable_after_restore"})
+	write := func(r measurementResult, value *float64, status, note string, counts ...string) {
 		excluded := ""
 		if len(r.Excluded) > 0 {
 			excluded = encode(r.Excluded)
 		}
 		label, basis, confirmation := a.Run.csvStep(r.Step)
 		row := []string{strconv.FormatInt(a.Run.ID, 10), a.Run.Template, textCell(a.Run.Site), a.Version, a.Cutoff.Format(time.RFC3339Nano), stepNumber(r.Step), textCell(r.Node), textCell(r.Field), textCell(r.Unit), r.Basis, decimal(r.Reference), textCell(r.ReferenceUnit), strconv.Itoa(r.Count), decimal(r.Mean), decimal(r.Median), decimal(r.SD), decimal(r.Min), decimal(r.Max), decimal(r.Range), decimal(r.P05), decimal(r.P95), decimal(r.MAD), decimal(r.Bias), decimal(r.MAE), decimal(r.RMSE), decimal(r.Worst), decimal(r.Coverage), excluded, decimal(value), status, textCell(note), a.Generated.Format(time.RFC3339Nano), a.Dataset, label, basis, confirmation, r.Provenance}
-		extra := make([]string, 19)
+		extra := make([]string, 19+7)
+		copy(extra[19:], counts)
 		if o := r.Observation; o != nil {
 			for i, v := range []any{o.Duration, o.Expected, o.Longest, o.Gaps, o.Segments, o.Interrupted, o.Warmups, o.WarmSamples} {
 				extra[i] = fmt.Sprint(v)
@@ -264,6 +266,7 @@ func (a *analysis) resultsCSV(out io.Writer) {
 		}
 		w.Write(append(row, extra...))
 	}
+	write(measurementResult{Field: "Experiment " + a.Run.Status, Basis: "summary"}, nil, a.AnalysisStatus, a.Availability)
 	write(measurementResult{Field: "Warning states", Basis: "context"}, nil, a.Warnings.Final, a.Warnings.summary())
 	p := a.Run.Parameters
 	parameter := func(name, unit, source string, v *float64) {
@@ -305,15 +308,28 @@ func (a *analysis) resultsCSV(out io.Writer) {
 		write(r, m.Value, status, m.Note)
 	}
 	for _, s := range a.Streams {
-		note := fmt.Sprintf("%d received, %d valid, %d expected", s.Count, s.Valid, s.Expected)
+		note := fmt.Sprintf("Nominal period %d ms. Missing estimates count gaps in distinct records.", s.Period)
+		missing := ""
+		if s.Missing != nil {
+			missing = strconv.FormatInt(*s.Missing, 10)
+		}
 		if s.MaxGap != nil {
 			note += fmt.Sprintf(", max gap %d ms", *s.MaxGap)
 		}
-		write(measurementResult{Node: s.Node, Field: s.Kind, Unit: "ms", Basis: "delivery", statistics: statistics{Count: s.DelayCount, Median: s.Median, P95: s.P95, Max: s.Max}, Coverage: s.Coverage, Excluded: s.Excluded}, nil, s.Status, note)
+		write(measurementResult{Node: s.Node, Field: s.Kind, Unit: "ms", Basis: "delivery", statistics: statistics{Count: s.DelayCount, Median: s.Median, P95: s.P95, Max: s.Max}, Coverage: s.Coverage, Excluded: s.Excluded}, nil, s.Status, note, strconv.Itoa(s.Count), strconv.Itoa(s.Distinct), strconv.Itoa(s.Valid), strconv.FormatInt(s.Expected, 10), missing)
 	}
 	for _, t := range a.Trials {
 		for _, m := range t.Matches {
 			name := fmt.Sprintf("#%d %s · %s", t.Revision, t.Label, m.Stream)
+			if m.Expected != nil {
+				arrived, usable := "", ""
+				if m.UsableAfter != nil {
+					arrived, usable = strconv.Itoa(m.Recovered), strconv.Itoa(*m.UsableAfter)
+				}
+				note := fmt.Sprintf("Envelope time [%s, %s). Estimates use the saved cadence. After restore uses server receipt time.", iso(t.At), iso(t.Until))
+				write(measurementResult{Node: m.Node, Field: name, Basis: "outage", Unit: "records", statistics: statistics{Count: m.Count}, Excluded: m.Excluded}, nil, "", note,
+					strconv.Itoa(m.Count), strconv.Itoa(m.Distinct), strconv.Itoa(m.Valid), strconv.FormatInt(*m.Expected, 10), strconv.FormatInt(*m.Missing, 10), arrived, usable)
+			}
 			for i, v := range []*int64{m.ResponseMS, t.TransitionMS, m.Stale, t.AssessmentMS} {
 				if i >= 2 && a.Run.Template != "EXP-07" {
 					continue
@@ -492,7 +508,7 @@ func (a *analysis) markdown(w io.Writer) {
 		addTable(&tables, "", []string{"Step", "Status", "Suggested", "Confirmed", "Derived angle", "Observation interval"}, refs)
 		table(tables[0])
 	}
-	out("## Measurement results\n\n%s · %d stored observations\n\n", a.Availability, a.Observations)
+	out("## Measurement results\n\n%s · %d stored records\n\n", a.Availability, a.Observations)
 	if len(v.Primary) == 0 {
 		out("Insufficient observations for the selected procedure.\n\n")
 	}
@@ -554,10 +570,14 @@ func (a *analysis) markdown(w io.Writer) {
 		if s.Count == 0 {
 			name += " · " + s.Status
 		}
-		delivery = append(delivery, []string{name, strconv.Itoa(s.Count), strconv.Itoa(s.Valid), strconv.FormatInt(s.Expected, 10), fixedText(s.Coverage, 3), fixedText(s.Median, 1), fixedText(s.P95, 1)})
+		missing := ""
+		if s.Missing != nil {
+			missing = strconv.FormatInt(*s.Missing, 10)
+		}
+		delivery = append(delivery, []string{name, strconv.Itoa(s.Count), strconv.Itoa(s.Distinct), strconv.Itoa(s.Valid), excludedText(s.Excluded), strconv.FormatInt(s.Expected, 10), missing, fixedText(s.Coverage, 3), fixedText(s.Median, 1), fixedText(s.P95, 1)})
 	}
 	var deliveryTables []reportTable
-	addTable(&deliveryTables, "", []string{"Stream", "Stored", "Valid", "Expected ≈", "Coverage %", "Median delay (ms)", "P95 (ms)"}, delivery)
+	addTable(&deliveryTables, "", []string{"Stream", "Stored", "Distinct ≈", "Usable", "Excluded from usable", "Expected ≈", "Missing ≈", "Usable time %", "Median delay (ms)", "P95 (ms)"}, delivery)
 	for _, t := range deliveryTables {
 		table(t)
 	}
